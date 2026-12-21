@@ -20,6 +20,7 @@ import com.rustym.mobile.data.Account
 import com.rustym.mobile.data.Auth
 import com.rustym.mobile.data.Library
 import com.rustym.mobile.data.PlaylistCard
+import com.rustym.mobile.data.Shelf
 import com.rustym.mobile.data.Yt
 import com.rustym.mobile.data.Ytm
 import com.rustym.mobile.data.Recommendations
@@ -51,6 +52,15 @@ import org.json.JSONObject
 import org.json.JSONArray
 import java.io.IOException
 import java.util.concurrent.TimeUnit
+
+/** Home mood chips and their search queries. Home content is loaded once per ViewModel/app open. */
+val HomeMoods = linkedMapOf(
+    "All" to "top hits this week",
+    "Relax" to "relaxing soft songs",
+    "Sleep" to "sleep music calm",
+    "Energize" to "workout energy hits",
+    "Romance" to "romantic love songs",
+)
 
 /** Connects the UI to PlaybackService and exposes the player state to Compose. */
 class PlayerVM(app: Application) : AndroidViewModel(app) {
@@ -129,6 +139,18 @@ class PlayerVM(app: Application) : AndroidViewModel(app) {
     var ytLoading by mutableStateOf(false); private set
     var ytError by mutableStateOf<String?>(null); private set
 
+    // ---- Home ----
+    // Kept in the ViewModel so switching tabs never reloads the home page. A new ViewModel (app
+    // reopened/process restarted) loads once; pull-to-refresh is the only explicit reload.
+    var homeMood by mutableStateOf("All"); private set
+    var homePicks by mutableStateOf<List<Track>?>(null); private set
+    var homeShelves by mutableStateOf<List<Shelf>?>(null); private set
+    var homeTrending by mutableStateOf<List<Track>?>(null); private set
+    var homeFailed by mutableStateOf(false); private set
+    var homeRefreshing by mutableStateOf(false); private set
+    private var homeLoadStarted = false
+    private var homeJob: Job? = null
+
     private val listener = object : Player.Listener {
         override fun onEvents(player: Player, events: Player.Events) {
             refresh(rebuildQueue = events.contains(Player.EVENT_TIMELINE_CHANGED))
@@ -175,6 +197,9 @@ class PlayerVM(app: Application) : AndroidViewModel(app) {
                         .onFailure { if (it.message.orEmpty().contains("sign in again")) signOut() }
                 }
             }
+            // Wait for the session to be known so the first load uses the right source, then load
+            // home exactly once for this app open.
+            loadHome()
         }
         playbackSpeed = settings.getFloat("playback_speed", 1f)
         crossfadeSeconds = settings.getInt("crossfade_seconds", 0)
@@ -875,6 +900,92 @@ class PlayerVM(app: Application) : AndroidViewModel(app) {
         runCatching { CookieManager.getInstance().removeAllCookies(null) }
         account = null
         liked = null; playlists = null; openedPlaylist = null; openedTracks = null; ytError = null
+    }
+
+    // ---- Home ----
+
+    /** Changing mood is an explicit content change, so it refreshes the already-loaded page. */
+    fun setHomeMood(mood: String) {
+        if (homeMood == mood) return
+        homeMood = mood
+        refreshHome()
+    }
+
+    /** Pull-to-refresh entry point. This is the only automatic-state reload besides app start. */
+    fun refreshHome() {
+        loadHome(force = true)
+    }
+
+    private fun loadHome(force: Boolean = false) {
+        if (force) homeJob?.cancel() else if (homeLoadStarted) return
+        homeLoadStarted = true
+        val mood = homeMood
+        val seeds = (recent + topPlayed.map { it.first }).distinctBy { it.id }.take(3)
+        val refreshTrending = homeTrending.isNullOrEmpty() || force
+        homeJob = viewModelScope.launch {
+            homeRefreshing = force
+            homeFailed = false
+            if (force) {
+                Recommendations.clearCache()
+                homePicks = null
+                homeShelves = null
+            }
+            val primary = withContext(Dispatchers.IO) {
+                runCatching {
+                    if (Auth.loggedIn) {
+                        val res = Ytm.home()
+                        val quick = res.firstOrNull { it.title.contains("Quick", ignoreCase = true) } ?: res.firstOrNull()
+                        val quickIds = quick?.tracks?.map { it.id }?.toSet().orEmpty()
+                        Pair(
+                            quick?.tracks.orEmpty(),
+                            Recommendations.dedupeShelves(
+                                res.filterNot { it === quick },
+                                excludeIds = quickIds,
+                                maxShelves = 4,
+                                perShelf = 12,
+                            ),
+                        )
+                    } else {
+                        Pair(Yt.search(HomeMoods[mood] ?: "top hits this week"), emptyList<Shelf>())
+                    }
+                }.getOrNull()
+            }
+            if (!isActive) return@launch
+            if (primary == null) {
+                homePicks = emptyList()
+                homeFailed = true
+                homeRefreshing = false
+                return@launch
+            }
+            homePicks = primary.first
+            homeShelves = primary.second
+            homeRefreshing = false
+
+            // Deferred discovery keeps the first populated frame quick. It is still part of this
+            // single load, so leaving and reopening the Home tab cannot start it again.
+            delay(600)
+            val extra = withContext(Dispatchers.IO) {
+                val discovered = runCatching {
+                    Recommendations.becauseShelves(seeds, maxShelves = 1, perShelf = 6) +
+                        Recommendations.playlistShelves(
+                            "${HomeMoods[mood] ?: "chill"} playlist mixes",
+                            maxPlaylists = 1,
+                            perPlaylist = 8,
+                        )
+                }.getOrDefault(emptyList())
+                val trend = if (refreshTrending) runCatching { Yt.search("Trending hits") }.getOrNull() else null
+                Pair(discovered, trend)
+            }
+            if (!isActive) return@launch
+            val quickIds = homePicks.orEmpty().map { it.id }.toSet()
+            homeShelves = Recommendations.dedupeShelves(
+                homeShelves.orEmpty() + extra.first,
+                excludeIds = quickIds,
+                maxShelves = 6,
+                perShelf = 12,
+            )
+            if (extra.second != null) homeTrending = extra.second
+        }
     }
 
     private fun <T> loadYt(block: () -> T, onOk: (T) -> Unit) {

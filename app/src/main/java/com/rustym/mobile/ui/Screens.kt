@@ -117,6 +117,7 @@ import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
+import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.material3.Slider
 import androidx.compose.material3.Surface
 import androidx.compose.material3.SliderDefaults
@@ -141,13 +142,11 @@ import androidx.compose.ui.unit.dp
 import androidx.media3.common.Player
 import com.rustym.mobile.AutoUpdater
 import com.rustym.mobile.Updater
-import com.rustym.mobile.data.Shelf
 import com.rustym.mobile.data.Track
 import com.rustym.mobile.playback.AudioCache
 import com.rustym.mobile.playback.AudioFx
 import com.rustym.mobile.data.Yt
 import com.rustym.mobile.data.Ytm
-import com.rustym.mobile.data.Recommendations
 import com.rustym.mobile.data.thumbnailFor
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
@@ -157,88 +156,26 @@ import kotlin.math.sin
 
 // ---------------------------------------------------------------- Home
 
-private val HomeMoods = linkedMapOf(
-    "All" to "top hits this week",
-    "Relax" to "relaxing soft songs",
-    "Sleep" to "sleep music calm",
-    "Energize" to "workout energy hits",
-    "Romance" to "romantic love songs",
-)
-
 @Composable
 fun HomeScreen(vm: PlayerVM, onLogin: () -> Unit) {
-    var mood by remember { mutableStateOf("All") }
-    var picks by remember { mutableStateOf<List<Track>?>(null) }
-    var shelves by remember { mutableStateOf<List<Shelf>?>(null) }
-    var failed by remember { mutableStateOf(false) }
-    var reload by remember { mutableStateOf(0) }
     var showLiked by remember { mutableStateOf(false) }
-    var trending by remember { mutableStateOf<List<Track>?>(null) }
-    var primaryReady by remember { mutableStateOf(false) }
-
-    // Primary home content first: this is the only work blocking the first populated frame.
-    LaunchedEffect(vm.account, mood, reload) {
-        failed = false
-        picks = null
-        shelves = null
-        primaryReady = false
-        if (vm.account != null) {
-            val res = withContext(Dispatchers.IO) { runCatching { Ytm.home() }.getOrNull() }
-            if (res == null) failed = true else {
-                // Keep the "Quick picks" shelf out of the shelf list and drop its songs from every other shelf,
-                // so the same songs are not shown twice.
-                val quick = res.firstOrNull { it.title.contains("Quick", ignoreCase = true) } ?: res.firstOrNull()
-                picks = quick?.tracks
-                val quickIds = quick?.tracks?.map { it.id }?.toSet().orEmpty()
-                shelves = Recommendations.dedupeShelves(
-                    res.filterNot { it === quick },
-                    excludeIds = quickIds,
-                    maxShelves = 4,
-                    perShelf = 12,
-                )
-            }
-        } else {
-            val found = withContext(Dispatchers.IO) { runCatching { Yt.search(HomeMoods[mood] ?: "top hits this week") }.getOrNull() }
-            picks = found
-            if (found == null) failed = true
-        }
-        primaryReady = picks != null || shelves != null
-    }
-
-    // Limusic-style discovery is deliberately deferred: it must never compete with the first
-    // quick-pick/liked artwork loads. It is cached in Recommendations for later mood switches.
-    LaunchedEffect(vm.account, mood, reload, primaryReady) {
-        if (!primaryReady) return@LaunchedEffect
-        delay(600)
-        val discovered = withContext(Dispatchers.IO) {
-            runCatching {
-                val seeds = (vm.recent + vm.topPlayed.map { it.first }).distinctBy { it.id }.take(3)
-                Recommendations.becauseShelves(seeds, maxShelves = 1, perShelf = 6) +
-                    Recommendations.playlistShelves(
-                        "${HomeMoods[mood] ?: "chill"} playlist mixes",
-                        maxPlaylists = 1,
-                        perPlaylist = 8,
-                    )
-            }.getOrDefault(emptyList())
-        }
-        if (discovered.isEmpty()) return@LaunchedEffect
-        val quickIds = picks.orEmpty().map { it.id }.toSet()
-        shelves = Recommendations.dedupeShelves(
-            shelves.orEmpty() + discovered,
-            excludeIds = quickIds,
-            maxShelves = 6,
-            perShelf = 12,
-        )
-    }
-    // Trending tile next to Liked songs: fetched once.
-    LaunchedEffect(Unit) {
-        trending = withContext(Dispatchers.IO) { runCatching { Yt.search("Trending hits") }.getOrNull() }
-    }
+    // Home data lives in the ViewModel: switching tabs reuses it, and only a fresh app open or a
+    // pull-to-refresh starts a new load.
+    val mood = vm.homeMood
+    val picks = vm.homePicks
+    val shelves = vm.homeShelves
+    val trending = vm.homeTrending
+    val failed = vm.homeFailed
 
     // The accent already follows the last played song (app-wide artwork tint).
     val tint = Accent
 
     Box(Modifier.fillMaxSize()) {
+    PullToRefreshBox(
+        isRefreshing = vm.homeRefreshing,
+        onRefresh = vm::refreshHome,
+        modifier = Modifier.fillMaxSize(),
+    ) {
     LazyColumn(Modifier.fillMaxSize()) {
         // ---- greeting header, tinted with the last played song
         item {
@@ -266,7 +203,7 @@ fun HomeScreen(vm: PlayerVM, onLogin: () -> Unit) {
                 HomeMoods.keys.forEach { m ->
                     FilterChip(
                         selected = mood == m,
-                        onClick = { mood = m },
+                        onClick = { vm.setHomeMood(m) },
                         label = { Text(m) },
                         colors = FilterChipDefaults.filterChipColors(
                             containerColor = Surface2,
@@ -311,7 +248,7 @@ fun HomeScreen(vm: PlayerVM, onLogin: () -> Unit) {
             when {
                 failed -> Column(Modifier.padding(horizontal = 16.dp, vertical = 8.dp)) {
                     Text("Couldn't load picks. Check your connection.", color = Dim)
-                    TextButton(onClick = { reload++ }) { Text("Retry", color = tint) }
+                    TextButton(onClick = vm::refreshHome) { Text("Retry", color = tint) }
                 }
                 p == null -> Box(Modifier.fillMaxWidth().height(150.dp), Alignment.Center) { CircularProgressIndicator(color = tint) }
                 p.isEmpty() -> EmptyNote("Nothing here yet - try another mood.")
@@ -399,6 +336,7 @@ fun HomeScreen(vm: PlayerVM, onLogin: () -> Unit) {
             }
         }
         item { Box(Modifier.size(24.dp)) }
+        }
     }
     if (showLiked) LikedSongsOverlay(vm) { showLiked = false }
     }

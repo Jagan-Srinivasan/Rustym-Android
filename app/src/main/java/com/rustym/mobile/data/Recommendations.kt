@@ -43,6 +43,13 @@ object Recommendations {
         return value
     }
 
+    /** Called when the user pulls to refresh so the next load really hits the network. */
+    @Synchronized
+    fun clearCache() {
+        radioCache.clear()
+        shelfCache.clear()
+    }
+
     /**
      * Radio-style recommendations for [track]. YouTube Music radio is used when signed in; otherwise
      * NewPipe's related list is used. [useRelated] is false for home shelves where a full watch-page

@@ -1,30 +1,43 @@
-# Rustym v1.0.6 🎵
+# Rustym v1.0.9 🎵
 
-**The volume-zero hint now blinks.** One small polish on top of v1.0.5's auto-update feature — everything else is unchanged.
-
----
-
-## ✨ What's improved
-
-### 🔊 Blinking volume-zero hint
-- When you swipe the album art all the way down to **0**, the **"Volume is 0 · swipe up to increase"** pill now **pulses (blinks) between dim and full brightness** so it actually catches your eye instead of sitting quietly
-- It keeps blinking **until you raise the volume**, then disappears as usual
+**Home recommendations now refresh like they should.** Pull-to-refresh (or changing a mood) brings genuinely fresh picks instead of repeating the same results, with richer discovery shelves inspired by how YouTube Music surfaces music.
 
 ---
 
-## ✨ Still new in 1.0.x (if you're jumping several versions)
-- 👆 **Swipe the Now Playing card left / right** to change songs
-- 🎚️ **Swipe up / down on the album art** to change the volume
-- 🤖 **Auto-update & install** — Rustym downloads and stages updates in the background (Settings → Updates)
-- 🎓 **One-time gesture tutorial** right after updating — never shown again afterwards
-- 📝 **Settings → Lyrics** switch · 🧹 **cleaner Settings page** · 🔄 **startup update check** with a formatted "What's new" dialog
+## ✨ What's new
+
+### 🏠 Fresh home recommendations (main fix)
+- **Real refresh variety:** home refresh and mood changes now pick randomized mood/trending queries and mix multiple search sources, so you get new tracks and shelves instead of the same fixed search results every time.
+- **Richer unsigned discovery:** Quick Picks are blended from multiple varied mood searches (fetched in parallel), then shuffled/deduped for a fresher mix.
+- **More discovery shelves:** adds "Fresh for you", "Discover something new" / mood-specific picks, "More like &lt;artist&gt;" (from your listening history), "Because you played…" radio shelves, playlist-mix shelves, and varied trending results.
+- **Smoother refresh behavior:** pull-to-refresh keeps your current home content visible while loading; if a refresh fails, the existing picks stay and Rustym shows a message instead of wiping the page.
+- **Signed-in home:** when signed in, the Home tab still uses YouTube Music home shelves, but refresh reshuffles picks/shelves and adds varied discovery/trending so it feels less static.
+
+### 📻 Discovery, queue & home (since v1.0.6)
+- **YouTube Music home shelves and radio recommendations** for a more YT-Music-like home feed.
+- **Smarter discovery/queue/autoplay** (Limusic-inspired): better related-song discovery, improved queue handling, and autoplay continuation.
+- **Home loads once per app open** (no repeated reloads when switching tabs), with pull-to-refresh when you want new picks.
+- **Duplicate filtering:** avoids repeated tracks across Quick Picks and home shelves.
+
+### 🔎 Search & playback
+- **Improved search results** and **parallel track prefetching** for smoother playback/startup.
+
+### 🎨 UI polish
+- **Smaller, square home cards** in a music-app-style layout.
+- **Dynamic theme accents/icons stay readable**, with fallback handling when artwork colors are too dark.
+- **Updated app icon**.
+- **Now Playing layout tweak:** utility row moved slightly down; the Start Radio button was removed from Now Playing.
+
+### 🛠️ Fixes / performance
+- Faster home/liked thumbnail loading.
+- Release/build fixes (compile errors, JVM signature clash, missing/duplicate imports).
 
 ---
 
 ## 📲 Install
-1. Download **Rustym.apk** below and install it (allow "Install unknown apps" once)
-2. Or just let the app do it: if you already have **Auto-update & install** switched on, the update arrives by itself
+1. Download **Rustym.apk** below and install it (allow "Install unknown apps" once).
+2. Or let the app do it: if you already have **Auto-update & install** switched on, the update arrives by itself.
 
 ---
 
-**Full changelog:** https://github.com/Jagan-Srinivasan/Rustym-Android/compare/v1.0.5...v1.0.6
+**Full changelog:** https://github.com/Jagan-Srinivasan/Rustym-Android/compare/v1.0.6...v1.0.9

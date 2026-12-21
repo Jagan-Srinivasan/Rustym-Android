@@ -119,8 +119,14 @@ object ThemeStore {
         prefs?.edit()?.putBoolean(DYNAMIC_KEY, enabled)?.apply()
     }
 
-    /** Colours the whole app from the last played song: accent + tinted background/surfaces. */
+    /** Colours the whole app from the last played song: accent + tinted background/surfaces.
+     *  Falls back to the chosen base accent when the extracted colour is too dark to read. */
     fun applyArtworkAccent(color: Color) {
+        val luminance = 0.2126f * color.red + 0.7152f * color.green + 0.0722f * color.blue
+        if (luminance < 0.18f) {
+            palette = basePalette.withAccent(basePalette.accent)
+            return
+        }
         palette = basePalette.withArtwork(color)
     }
 

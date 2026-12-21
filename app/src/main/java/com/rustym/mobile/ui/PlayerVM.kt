@@ -273,7 +273,19 @@ class PlayerVM(app: Application) : AndroidViewModel(app) {
                     connection.getInputStream().use { input ->
                         val bitmap = BitmapFactory.decodeStream(input) ?: return@runCatching null
                         val palette = AndroidPalette.from(bitmap).generate()
-                        palette.vibrantSwatch?.rgb ?: palette.dominantSwatch?.rgb
+                        val candidates = listOfNotNull(
+                            palette.vibrantSwatch,
+                            palette.lightVibrantSwatch,
+                            palette.mutedSwatch,
+                            palette.lightMutedSwatch,
+                            palette.dominantSwatch,
+                        )
+                        // Prefer a swatch that is bright enough to read on a dark background.
+                        val chosen = candidates.firstOrNull { swatch ->
+                            val c = Color(swatch.rgb)
+                            (0.2126f * c.red + 0.7152f * c.green + 0.0722f * c.blue) >= 0.18f
+                        } ?: candidates.firstOrNull()
+                        chosen?.rgb
                     }
                 }.getOrNull()
             }

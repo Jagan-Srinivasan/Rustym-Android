@@ -140,6 +140,7 @@ import androidx.compose.ui.unit.dp
 import androidx.media3.common.Player
 import com.rustym.mobile.AutoUpdater
 import com.rustym.mobile.Updater
+import com.rustym.mobile.data.Shelf
 import com.rustym.mobile.data.Track
 import com.rustym.mobile.playback.AudioCache
 import com.rustym.mobile.playback.AudioFx
@@ -165,16 +166,26 @@ private val HomeMoods = linkedMapOf(
 fun HomeScreen(vm: PlayerVM, onLogin: () -> Unit) {
     var mood by remember { mutableStateOf("All") }
     var picks by remember { mutableStateOf<List<Track>?>(null) }
+    var shelves by remember { mutableStateOf<List<Shelf>?>(null) }
     var failed by remember { mutableStateOf(false) }
     var reload by remember { mutableStateOf(0) }
     var showLiked by remember { mutableStateOf(false) }
     var trending by remember { mutableStateOf<List<Track>?>(null) }
 
-    LaunchedEffect(mood, reload) {
+    LaunchedEffect(vm.account, mood, reload) {
         failed = false
         picks = null
-        picks = withContext(Dispatchers.IO) { runCatching { Yt.search(HomeMoods[mood] ?: "top hits this week") }.getOrNull() }
-        if (picks == null) failed = true
+        shelves = null
+        if (vm.account != null) {
+            val res = withContext(Dispatchers.IO) { runCatching { Ytm.home() }.getOrNull() }
+            if (res == null) failed = true else {
+                shelves = res
+                picks = res.firstOrNull()?.tracks
+            }
+        } else {
+            picks = withContext(Dispatchers.IO) { runCatching { Yt.search(HomeMoods[mood] ?: "top hits this week") }.getOrNull() }
+            if (picks == null) failed = true
+        }
     }
     // Trending tile next to Liked songs: fetched once.
     LaunchedEffect(Unit) {
@@ -296,6 +307,46 @@ fun HomeScreen(vm: PlayerVM, onLogin: () -> Unit) {
                 }
             }
         }
+        // ---- home shelves from YouTube Music (signed in)
+        shelves?.forEach { shelf ->
+            item { SectionTitle(shelf.title) }
+            item {
+                LazyRow(
+                    contentPadding = PaddingValues(horizontal = 16.dp),
+                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                ) {
+                    itemsIndexed(shelf.tracks.take(12), key = { i, t -> "sh-${shelf.title}-$i-${t.id}" }) { i, t ->
+                        Box(
+                            Modifier
+                                .width(160.dp)
+                                .height(200.dp)
+                                .clip(RoundedCornerShape(16.dp))
+                                .clickable {
+                                    val list = shelf.tracks.take(12)
+                                    vm.play(list, list.indexOfFirst { it.id == t.id }.coerceAtLeast(0))
+                                },
+                        ) {
+                            coil.compose.AsyncImage(
+                                model = t.thumb.replace(Regex("=w\\d+-h\\d+"), "=w320-h320"),
+                                contentDescription = null,
+                                modifier = Modifier.fillMaxSize(),
+                                contentScale = androidx.compose.ui.layout.ContentScale.Crop,
+                            )
+                            Box(
+                                Modifier.fillMaxSize().background(
+                                    Brush.verticalGradient(listOf(Color.Transparent, Color.Black.copy(alpha = 0.85f))),
+                                ),
+                            )
+                            Column(Modifier.align(Alignment.BottomStart).padding(10.dp)) {
+                                Text(t.title, color = Color.White, style = MaterialTheme.typography.titleSmall, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                                Text(t.artist, color = Color.White.copy(alpha = 0.75f), style = MaterialTheme.typography.bodySmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
         // ---- recently played
         if (vm.recent.isNotEmpty()) {
             item { SectionTitle("Recently played") }

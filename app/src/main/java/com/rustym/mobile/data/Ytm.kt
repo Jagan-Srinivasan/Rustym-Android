@@ -347,4 +347,86 @@ object Ytm {
     fun setLike(videoId: String, like: Boolean) {
         call(if (like) "like/like" else "like/removelike", JSONObject().put("target", JSONObject().put("videoId", videoId)), authRequired = true)
     }
+
+    /** YouTube Music home page as shelves of playable songs (signed in). */
+    @Throws(IOException::class)
+    fun home(): List<Shelf> {
+        if (!Auth.loggedIn) throw IOException("Sign in required")
+        val resp = call("browse", JSONObject().put("browseId", "FEmusic_home"), authRequired = true)
+        val shelves = ArrayList<Shelf>()
+        shelves += carouselShelves(resp)
+        var cur = resp
+        var tok = nextToken(cur)
+        repeat(2) {
+            val t = tok ?: return@repeat
+            val more = continuation(t)
+            shelves += carouselShelves(more)
+            tok = nextToken(more)
+        }
+        if (shelves.isEmpty()) throw IOException("YouTube Music returned an empty home page.")
+        return shelves
+    }
+
+    /** Radio / automix suggestions after [videoId]. */
+    @Throws(IOException::class)
+    fun nextRadio(seed: String, videoId: String): List<Track> {
+        val body = JSONObject()
+            .put("videoId", videoId)
+            .put("playlistId", seed)
+            .put("isAudioOnly", true)
+            .put("tunerSettingValue", "AUTOMIX_SETTING_NORMAL")
+            .put("watchEndpointMusicSupportedConfigs", JSONObject().put("watchEndpointMusicConfig", JSONObject().put("hasPersistentPlaylistPanel", true).put("musicVideoType", "MUSIC_VIDEO_TYPE_ATV")))
+        val resp = call("next", body)
+        val out = ArrayList<Track>()
+        for (p in findAll(resp, "playlistPanelVideoRenderer")) {
+            val r = p as? JSONObject ?: continue
+            if (r.has("unplayableText")) continue
+            val id = r.optString("videoId")
+            if (id.isEmpty()) continue
+            val title = runsText(r.optJSONObject("title"))
+            if (title.isEmpty()) continue
+            val byline = r.optJSONObject("longBylineText")
+            val runs = byline?.optJSONArray("runs")
+            val plain = StringBuilder()
+            if (runs != null) for (i in 0 until runs.length()) plain.append(runs.optJSONObject(i)?.optString("text").orEmpty())
+            val artist = artistFromPlain(plain.toString())
+            val dur = parseDur(runsText(r.optJSONObject("lengthText"))) ?: 0L
+            out += Track(id, title, artist, thumbOf(r), dur)
+        }
+        return out.distinctBy { it.id }
+    }
+
+    private fun carouselShelves(resp: JSONObject): List<Shelf> {
+        val out = ArrayList<Shelf>()
+        for (key in listOf("musicCarouselShelfRenderer", "musicImmersiveCarouselShelfRenderer")) {
+            for (s in findAll(resp, key)) {
+                val r = s as? JSONObject ?: continue
+                val title = runsText(r.optJSONObject("header")?.optJSONObject("musicCarouselShelfBasicHeaderRenderer")?.optJSONObject("title"))
+                    .ifEmpty { "More" }
+                val tracks = ArrayList<Track>()
+                val contents = r.optJSONArray("contents") ?: continue
+                for (i in 0 until contents.length()) {
+                    val item = contents.optJSONObject(i) ?: continue
+                    val two = item.optJSONObject("musicTwoRowItemRenderer")
+                    if (two != null) {
+                            val vid = ptr(two, "navigationEndpoint", "watchEndpoint", "videoId") as? String
+                        if (vid != null) {
+                            val tt = runsText(two.optJSONObject("title"))
+                            if (tt.isNotEmpty()) {
+                                val sub = runsText(two.optJSONObject("subtitle"))
+                                tracks += Track(vid, tt, artistFromPlain(sub), thumbOf(two), 0L)
+                            }
+                        }
+                    }
+                    val responsive = item.optJSONObject("musicResponsiveListItemRenderer")
+                    if (responsive != null) {
+                        trackFromRow(responsive)?.let { tracks += it }
+                    }
+                }
+                val deduped = tracks.distinctBy { it.id }
+                if (deduped.isNotEmpty()) out += Shelf(title, deduped)
+            }
+        }
+        return out
+    }
 }

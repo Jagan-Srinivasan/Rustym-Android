@@ -19,9 +19,10 @@ import androidx.media3.session.SessionToken
 import com.rustym.mobile.data.Account
 import com.rustym.mobile.data.Auth
 import com.rustym.mobile.data.Library
+import com.rustym.mobile.data.Auth
 import com.rustym.mobile.data.PlaylistCard
-import com.rustym.mobile.data.Ytm
 import com.rustym.mobile.data.Yt
+import com.rustym.mobile.data.Ytm
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.Job
@@ -241,8 +242,10 @@ class PlayerVM(app: Application) : AndroidViewModel(app) {
         smartQueueForTrack = track.id
         viewModelScope.launch {
             val suggestions = withContext(Dispatchers.IO) {
-                runCatching { Yt.search("${track.artist} songs") }.getOrDefault(emptyList())
-            }
+                if (Auth.loggedIn) {
+                    runCatching { Ytm.nextRadio("RDAMVM${track.id}", track.id) }.getOrNull()
+                } else null
+            } ?: runCatching { Yt.search("${track.artist} songs") }.getOrDefault(emptyList())
             val active = controller ?: return@launch
             val existing = (0 until active.mediaItemCount).map { active.getMediaItemAt(it).mediaId }.toSet()
             val additions = suggestions.filter { !it.isLocal && it.id !in existing && it.id != track.id }.take(5)

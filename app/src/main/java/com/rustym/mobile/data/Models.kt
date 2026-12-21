@@ -6,6 +6,11 @@ import androidx.media3.common.MediaItem
 import androidx.media3.common.MediaMetadata
 
 /** One playable song. [id] is the 11-character YouTube video id. */
+data class Shelf(
+    val title: String,
+    val tracks: List<Track>,
+)
+
 data class Track(
     val id: String,
     val title: String,

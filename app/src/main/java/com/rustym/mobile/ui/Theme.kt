@@ -3,6 +3,7 @@ package com.rustym.mobile.ui
 import android.app.Activity
 import android.content.Context
 import android.content.SharedPreferences
+import android.graphics.Color as AndroidColor
 import android.graphics.drawable.ColorDrawable
 import androidx.compose.material3.ColorScheme
 import androidx.compose.material3.LocalContentColor
@@ -61,15 +62,15 @@ private fun Palette.withSafeAccent(fallback: Color): Palette =
 private fun readableAccent(color: Color, backgrounds: List<Color>, isLight: Boolean, fallback: Color): Color {
     var result = color
     val hsv = FloatArray(3)
-    ColorUtils.colorToHSV(result.toArgb(), hsv)
+    AndroidColor.colorToHSV(result.toArgb(), hsv)
 
     // Near-grey artwork has no hue to preserve; borrow the chosen accent's hue so it still reads
     // as a colour instead of a flat grey that disappears into the background.
     if (hsv[1] < 0.18f) {
         val preferred = FloatArray(3)
-        ColorUtils.colorToHSV(fallback.toArgb(), preferred)
+        AndroidColor.colorToHSV(fallback.toArgb(), preferred)
         result = Color(
-            ColorUtils.HSVToColor(
+            AndroidColor.HSVToColor(
                 floatArrayOf(preferred[0], 0.35f, hsv[2].coerceAtLeast(0.45f)),
             ),
         )
@@ -220,9 +221,9 @@ private fun Palette.toScheme(): ColorScheme {
     val base = if (isLight) lightColorScheme() else darkColorScheme()
     return base.copy(
         primary = accent,
-        onPrimary = accent.onAccent,
+        onPrimary = onAccent,
         primaryContainer = accent,
-        onPrimaryContainer = accent.onAccent,
+        onPrimaryContainer = onAccent,
         background = bg,
         onBackground = onBg,
         surface = surface1,

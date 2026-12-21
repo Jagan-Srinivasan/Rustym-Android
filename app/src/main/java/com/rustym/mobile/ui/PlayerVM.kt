@@ -29,6 +29,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
@@ -953,7 +954,7 @@ class PlayerVM(app: Application) : AndroidViewModel(app) {
                     }
                 }.getOrNull()
             }
-            if (!isActive) return@launch
+            ensureActive()
             if (primary == null) {
                 homePicks = emptyList()
                 homeFailed = true
@@ -979,7 +980,7 @@ class PlayerVM(app: Application) : AndroidViewModel(app) {
                 val trend = if (refreshTrending) runCatching { Yt.search("Trending hits") }.getOrNull() else null
                 Pair(discovered, trend)
             }
-            if (!isActive) return@launch
+            ensureActive()
             val quickIds = homePicks.orEmpty().map { it.id }.toSet()
             homeShelves = Recommendations.dedupeShelves(
                 homeShelves.orEmpty() + extra.first,

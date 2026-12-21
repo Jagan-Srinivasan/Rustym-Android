@@ -567,7 +567,7 @@ fun SearchScreen(vm: PlayerVM) {
                                 Text(top.title, maxLines = 2, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.titleMedium)
                                 Text(top.artist, color = Dim, maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.bodySmall)
                             }
-                            FilledIconButton(onClick = { vm.play(list, 0) }, colors = ButtonDefaults.filledIconButtonColors(containerColor = Accent)) {
+                            FilledIconButton(onClick = { vm.play(list, 0) }, colors = androidx.compose.material3.IconButtonDefaults.filledIconButtonColors(containerColor = Accent)) {
                                 Icon(Icons.Filled.PlayArrow, "Play")
                             }
                         }

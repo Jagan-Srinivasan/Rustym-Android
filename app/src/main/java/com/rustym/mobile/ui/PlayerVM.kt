@@ -22,6 +22,8 @@ import com.rustym.mobile.data.Library
 import com.rustym.mobile.data.PlaylistCard
 import com.rustym.mobile.data.Yt
 import com.rustym.mobile.data.Ytm
+import com.rustym.mobile.data.Recommendations
+import com.rustym.mobile.data.QueueRules
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.Job
@@ -109,7 +111,14 @@ class PlayerVM(app: Application) : AndroidViewModel(app) {
     var totalListeningMs by mutableStateOf(statsPrefs.getLong("listening_ms", 0L)); private set
     var topPlayed by mutableStateOf<List<Pair<Track, Int>>>(emptyList()); private set
     var trackedSongCount by mutableIntStateOf(0); private set
-    private var smartQueueForTrack: String? = null
+
+    /** Autoplay keeps extending the queue from YouTube's radio when it runs low. */
+    var autoplay by mutableStateOf(settings.getBoolean("autoplay", true)); private set
+    var radioSource by mutableStateOf<String?>(null); private set
+    private var queueSourceId: String? = null
+    private var autoplaySeed: String? = null
+    private var autoplayRound: String? = null
+    private var autoplayBusy = false
 
     // ---- Google account / YouTube Music library ----
     var account by mutableStateOf<Account?>(null); private set
@@ -137,6 +146,14 @@ class PlayerVM(app: Application) : AndroidViewModel(app) {
 
         override fun onPlayerError(error: PlaybackException) {
             message = "Couldn't play that track - skipping"
+        }
+
+        override fun onPlaybackStateChanged(playbackState: Int) {
+            // Media3 stops at the end of a finite timeline. Limusic's autoplay fetches the next
+            // radio page here and resumes; the early top-up below normally prevents ever reaching it.
+            if (playbackState == Player.STATE_ENDED && autoplay && repeatMode != Player.REPEAT_MODE_ONE) {
+                current?.let { extendQueue(it, force = true) }
+            }
         }
     }
 
@@ -233,26 +250,94 @@ class PlayerVM(app: Application) : AndroidViewModel(app) {
         }
     }
 
-    /** Add a few artist-related tracks when the current queue is nearly exhausted. */
+    /**
+     * Limusic-style autoplay: top the queue up while a few songs remain, and again at a true end.
+     * The radio seed drifts to the playing song for a single-song queue, or uses the playlist's
+     * RDAMPL seed when the queue came from a playlist/album.
+     */
     private fun maybeExtendSmartQueue(track: Track) {
         val c = controller ?: return
-        if (track.isLocal || track.artist.isBlank() || c.mediaItemCount - c.currentMediaItemIndex > 2) return
-        if (smartQueueForTrack == track.id) return
-        smartQueueForTrack = track.id
+        if (!autoplay || track.isLocal || autoplayBusy) return
+        if (c.mediaItemCount - c.currentMediaItemIndex > Recommendations.AUTOPLAY_LOOKAHEAD) return
+        extendQueue(track)
+    }
+
+    private fun extendQueue(track: Track, force: Boolean = false) {
+        val c = controller ?: return
+        if (!autoplay || track.isLocal || autoplayBusy) return
+        val round = "${track.id}:${c.mediaItemCount}:${if (force) "end" else "near"}"
+        if (!force && autoplayRound == round) return
+        autoplayRound = round
+        autoplayBusy = true
         viewModelScope.launch {
-            val suggestions = withContext(Dispatchers.IO) {
-                if (Auth.loggedIn) {
-                    runCatching { Ytm.nextRadio("RDAMVM${track.id}", track.id) }.getOrNull()
-                } else null
-            } ?: runCatching { Yt.search("${track.artist} songs") }.getOrDefault(emptyList())
-            val active = controller ?: return@launch
-            val existing = (0 until active.mediaItemCount).map { active.getMediaItemAt(it).mediaId }.toSet()
-            val additions = suggestions.filter { !it.isLocal && it.id !in existing && it.id != track.id }.take(5)
-            if (additions.isNotEmpty()) {
-                active.addMediaItems(additions.map { it.toMediaItem() })
-                message = "Added ${additions.size} similar songs to your queue"
-                queue = (0 until active.mediaItemCount).map { active.getMediaItemAt(it).toTrack() }
+            try {
+                val existing = (0 until c.mediaItemCount).map { c.getMediaItemAt(it).mediaId }.toSet()
+                val seedTrack = track.copy(id = track.id)
+                val fresh = withContext(Dispatchers.IO) {
+                    val playlistSeed = autoplaySeed?.takeIf { it.startsWith("RDAMPL") }
+                    if (playlistSeed != null && queueSourceId != null) {
+                        runCatching { Ytm.playlistRadio(queueSourceId!!) }
+                            .getOrDefault(emptyList())
+                            .ifEmpty { Recommendations.forQueue(seedTrack, existing, QueueRules.AUTOPLAY_BATCH) }
+                    } else {
+                        Recommendations.forQueue(seedTrack, existing, QueueRules.AUTOPLAY_BATCH)
+                    }
+                }
+                val active = controller ?: return@launch
+                // A new play() while the radio was loading owns the timeline now; don't append to it.
+                if (!force && active.currentMediaItem?.mediaId != track.id) return@launch
+                val base = (0 until active.mediaItemCount).map { active.getMediaItemAt(it).toTrack() }
+                val (merged, added) = QueueRules.absorbAutoplay(base, fresh)
+                if (added > 0) {
+                    val additions = merged.takeLast(added).map { it.copy(autoplay = true).toMediaItem() }
+                    active.addMediaItems(additions)
+                    queue = merged
+                    message = "Added $added more songs from ${radioSource ?: "radio"}"
+                    if (force && active.playbackState == Player.STATE_ENDED) {
+                        active.prepare()
+                        active.play()
+                    }
+                    prefetchTracks(merged.takeLast(added))
+                } else if (force && !track.isLocal) {
+                    // A dead radio should not leave the player stuck on a silent ended state.
+                    message = "Autoplay found no more songs"
+                }
+            } finally {
+                autoplayBusy = false
             }
+        }
+    }
+
+    fun updateAutoplay(enabled: Boolean) {
+        autoplay = enabled
+        settings.edit().putBoolean("autoplay", enabled).apply()
+        if (!enabled) {
+            autoplayRound = null
+            message = "Autoplay off - the queue will stop when it ends"
+        }
+    }
+
+    /** Start a radio from any track, like Limusic's "start radio" action. */
+    fun startRadio(track: Track) {
+        if (track.isLocal || track.id.isBlank()) {
+            message = "Radio is available for YouTube songs"
+            return
+        }
+        viewModelScope.launch {
+            val radio = withContext(Dispatchers.IO) { Recommendations.radio(track, 20) }
+            if (radio.isEmpty()) {
+                message = "Couldn't find a radio for this song"
+                return@launch
+            }
+            // play() owns the queue source fields, so pass both through it instead of setting them
+            // separately (which would be reset by the new queue).
+            play(
+                listOf(track) + radio,
+                0,
+                sourceId = "RDAMVM${track.id}",
+                sourceName = "${track.title} Radio",
+            )
+            message = "Started ${track.title} radio"
         }
     }
 
@@ -295,7 +380,18 @@ class PlayerVM(app: Application) : AndroidViewModel(app) {
     // ---- commands ----
 
     /** Replace the queue with [tracks] and start at [index]. */
-    fun play(tracks: List<Track>, index: Int) {
+    fun play(
+        tracks: List<Track>,
+        index: Int,
+        sourceId: String? = null,
+        sourceName: String? = null,
+    ) {
+        // A new queue starts a new autoplay epoch; Limusic keeps the source id so playlist radio
+        // can continue the queue without drifting to whichever song happens to be playing.
+        queueSourceId = sourceId
+        radioSource = sourceName
+        autoplaySeed = sourceId?.let(QueueRules::radioSeedFor)
+        autoplayRound = null
         // Warm the next seven tracks immediately; the service also maintains this window as the queue moves.
         prefetchTracks(tracks.drop((index + 1).coerceAtMost(tracks.size)).take(7))
         val go = {
@@ -318,10 +414,62 @@ class PlayerVM(app: Application) : AndroidViewModel(app) {
         }
     }
 
-    fun addToQueue(t: Track) {
-        controller?.addMediaItem(t.toMediaItem())
+    /** Add to queue behind the playing playlist but ahead of autoplay filler (Limusic's enqueueAt). */
+    fun addToQueue(t: Track) = insertManual(t, next = false)
+
+    /** Play next goes immediately after the current song, behind earlier Play next adds. */
+    fun playNext(t: Track) = insertManual(t, next = true)
+
+    private fun insertManual(t: Track, next: Boolean) {
+        val c = controller
+        if (c == null) { pending = { insertManual(t, next) }; return }
+        val current = c.currentMediaItemIndex
+        val base = (0 until c.mediaItemCount).map { c.getMediaItemAt(it).toTrack() }
+        val duplicates = QueueRules.duplicateInsertIndices(base, current, t.id)
+        duplicates.forEach(c::removeMediaItem)
+        val remaining = base.filterIndexed { i, _ -> i !in duplicates }
+        val at = if (next) {
+            QueueRules.playNextIndex(remaining, current)
+        } else {
+            QueueRules.enqueueAt(remaining, current)
+        }
+        c.addMediaItems(at, listOf(t.copy(
+            queued = next,
+            queuedEnd = !next,
+            autoplay = false,
+            suggested = false,
+        ).toMediaItem()))
+        queue = (0 until c.mediaItemCount).map { c.getMediaItemAt(it).toTrack() }
+        queueIndex = c.currentMediaItemIndex
         prefetchTracks(listOf(t))
-        message = "Added to queue"
+        message = if (next) "Playing next: ${t.title}" else "Added to queue"
+    }
+
+    fun removeFromQueue(index: Int) {
+        val c = controller ?: return
+        val base = (0 until c.mediaItemCount).map { c.getMediaItemAt(it).toTrack() }
+        val (newQueue, newIndex) = QueueRules.removeAt(base, c.currentMediaItemIndex, index) ?: return
+        c.removeMediaItem(index)
+        queue = newQueue
+        queueIndex = newIndex
+        message = "Removed from queue"
+    }
+
+    fun moveQueueItem(from: Int, to: Int) {
+        val c = controller ?: return
+        val base = (0 until c.mediaItemCount).map { c.getMediaItemAt(it).toTrack() }
+        val newQueue = QueueRules.move(base, c.currentMediaItemIndex, from, to) ?: return
+        c.moveMediaItem(from, to)
+        queue = newQueue
+        queueIndex = c.currentMediaItemIndex
+    }
+
+    fun clearUpNext() {
+        val c = controller ?: return
+        for (i in c.mediaItemCount - 1 downTo c.currentMediaItemIndex + 1) c.removeMediaItem(i)
+        queue = (0 until c.mediaItemCount).map { c.getMediaItemAt(it).toTrack() }
+        queueIndex = c.currentMediaItemIndex
+        message = "Cleared up next"
     }
 
     fun togglePlay() {

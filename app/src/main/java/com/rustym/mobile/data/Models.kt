@@ -11,6 +11,13 @@ data class Shelf(
     val tracks: List<Track>,
 )
 
+/** A public YouTube playlist found by search; [url] is safe to pass to NewPipeExtractor. */
+data class PlaylistHint(
+    val url: String,
+    val title: String,
+    val thumb: String,
+)
+
 data class Track(
     val id: String,
     val title: String,
@@ -19,6 +26,11 @@ data class Track(
     val durationSec: Long,
     /** content:// or file:// URI for a song stored on the phone; empty for YouTube songs. */
     val local: String = "",
+    /** Queue marks adapted from Limusic: Play next, Add to queue, autoplay filler, radio suggestion. */
+    val queued: Boolean = false,
+    val queuedEnd: Boolean = false,
+    val autoplay: Boolean = false,
+    val suggested: Boolean = false,
 ) {
     val isLocal: Boolean get() = local.isNotEmpty()
 }
@@ -38,7 +50,14 @@ fun Track.toMediaItem(): MediaItem =
                 .setTitle(title)
                 .setArtist(artist)
                 .setArtworkUri(if (thumb.isNotEmpty()) Uri.parse(thumb) else null)
-                .setExtras(Bundle().apply { putLong("dur", durationSec); putString("local", local) })
+                .setExtras(Bundle().apply {
+                    putLong("dur", durationSec)
+                    putString("local", local)
+                    putBoolean("queued", queued)
+                    putBoolean("queuedEnd", queuedEnd)
+                    putBoolean("autoplay", autoplay)
+                    putBoolean("suggested", suggested)
+                })
                 .build()
         )
         .build()
@@ -51,4 +70,8 @@ fun MediaItem.toTrack(): Track =
         thumb = mediaMetadata.artworkUri?.toString().orEmpty(),
         durationSec = mediaMetadata.extras?.getLong("dur") ?: 0L,
         local = mediaMetadata.extras?.getString("local").orEmpty(),
+        queued = mediaMetadata.extras?.getBoolean("queued") == true,
+        queuedEnd = mediaMetadata.extras?.getBoolean("queuedEnd") == true,
+        autoplay = mediaMetadata.extras?.getBoolean("autoplay") == true,
+        suggested = mediaMetadata.extras?.getBoolean("suggested") == true,
     )

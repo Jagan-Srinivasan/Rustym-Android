@@ -385,7 +385,26 @@ object Ytm {
             .put("isAudioOnly", true)
             .put("tunerSettingValue", "AUTOMIX_SETTING_NORMAL")
             .put("watchEndpointMusicSupportedConfigs", JSONObject().put("watchEndpointMusicConfig", JSONObject().put("hasPersistentPlaylistPanel", true).put("musicVideoType", "MUSIC_VIDEO_TYPE_ATV")))
-        val resp = call("next", body)
+        return panelTracks(call("next", body))
+    }
+
+    /**
+     * Playlist/album radio. Limusic's `radioSeedFor` uses `RDAMPL<id>`; Rustym asks the same `next`
+     * endpoint with only the playlist id, because there is no single video seed yet.
+     */
+    @Throws(IOException::class)
+    fun playlistRadio(playlistId: String, limit: Int = 40): List<Track> {
+        val id = playlistId.removePrefix("VL").removePrefix("RDAMPL")
+        if (id.isBlank()) return emptyList()
+        val body = JSONObject()
+            .put("playlistId", "RDAMPL$id")
+            .put("isAudioOnly", true)
+            .put("tunerSettingValue", "AUTOMIX_SETTING_NORMAL")
+            .put("watchEndpointMusicSupportedConfigs", JSONObject().put("watchEndpointMusicConfig", JSONObject().put("hasPersistentPlaylistPanel", true).put("musicVideoType", "MUSIC_VIDEO_TYPE_ATV")))
+        return panelTracks(call("next", body)).take(limit)
+    }
+
+    private fun panelTracks(resp: JSONObject): List<Track> {
         val out = ArrayList<Track>()
         for (p in findAll(resp, "playlistPanelVideoRenderer")) {
             val r = p as? JSONObject ?: continue

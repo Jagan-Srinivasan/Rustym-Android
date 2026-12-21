@@ -147,6 +147,7 @@ import com.rustym.mobile.playback.AudioCache
 import com.rustym.mobile.playback.AudioFx
 import com.rustym.mobile.data.Yt
 import com.rustym.mobile.data.Ytm
+import com.rustym.mobile.data.Recommendations
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -177,6 +178,15 @@ fun HomeScreen(vm: PlayerVM, onLogin: () -> Unit) {
         failed = false
         picks = null
         shelves = null
+        // Limusic-style discovery: history-based "because you played" shelves plus public playlist
+        // mixes for the selected mood. Done before rendering so quick picks can own every id first.
+        val discovered = withContext(Dispatchers.IO) {
+            runCatching {
+                val seeds = (vm.recent + vm.topPlayed.map { it.first }).distinctBy { it.id }.take(4)
+                Recommendations.becauseShelves(seeds, maxShelves = 2, perShelf = 8) +
+                    Recommendations.playlistShelves("${HomeMoods[mood] ?: "chill"} playlist mixes", maxPlaylists = 2, perPlaylist = 10)
+            }.getOrDefault(emptyList())
+        }
         if (vm.account != null) {
             val res = withContext(Dispatchers.IO) { runCatching { Ytm.home() }.getOrNull() }
             if (res == null) failed = true else {
@@ -185,15 +195,24 @@ fun HomeScreen(vm: PlayerVM, onLogin: () -> Unit) {
                 val quick = res.firstOrNull { it.title.contains("Quick", ignoreCase = true) } ?: res.firstOrNull()
                 picks = quick?.tracks
                 val quickIds = quick?.tracks?.map { it.id }?.toSet().orEmpty()
-                shelves = res.mapNotNull { shelf ->
-                    if (shelf === quick) return@mapNotNull null
-                    val filtered = shelf.tracks.filter { it.id !in quickIds }
-                    if (filtered.isEmpty()) null else Shelf(shelf.title, filtered)
-                }
+                shelves = Recommendations.dedupeShelves(
+                    res.filterNot { it === quick } + discovered,
+                    excludeIds = quickIds,
+                    maxShelves = 6,
+                    perShelf = 12,
+                )
             }
         } else {
-            picks = withContext(Dispatchers.IO) { runCatching { Yt.search(HomeMoods[mood] ?: "top hits this week") }.getOrNull() }
-            if (picks == null) failed = true
+            val found = withContext(Dispatchers.IO) { runCatching { Yt.search(HomeMoods[mood] ?: "top hits this week") }.getOrNull() }
+            picks = found
+            if (found == null) failed = true else {
+                shelves = Recommendations.dedupeShelves(
+                    discovered,
+                    excludeIds = found.map { it.id }.toSet(),
+                    maxShelves = 6,
+                    perShelf = 12,
+                )
+            }
         }
     }
     // Trending tile next to Liked songs: fetched once.
@@ -772,7 +791,7 @@ fun LibraryScreen(vm: PlayerVM) {
                         Text(p.title, maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.titleMedium)
                     }
                     YtState(vm, vm.openedTracks, retry = { vm.openPlaylist(p) }) { list ->
-                        TrackList(vm, list, "This playlist is empty.")
+                        TrackList(vm, list, "This playlist is empty.", sourceId = p.browseId, sourceName = p.title)
                     }
                 }
                 else -> SpotifyPlaylistsView(vm, signedIn = true)
@@ -935,16 +954,23 @@ private fun <T> YtState(vm: PlayerVM, data: T?, retry: () -> Unit, content: @Com
 }
 
 @Composable
-private fun TrackList(vm: PlayerVM, list: List<Track>, emptyText: String, clearable: Boolean = false) {
+private fun TrackList(
+    vm: PlayerVM,
+    list: List<Track>,
+    emptyText: String,
+    clearable: Boolean = false,
+    sourceId: String? = null,
+    sourceName: String? = null,
+) {
     if (list.isEmpty()) { EmptyNote(emptyText); return }
     Row(Modifier.padding(horizontal = 16.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-        TextButton(onClick = { vm.play(list, 0) }) { Text("Play all", color = Accent) }
-        TextButton(onClick = { vm.play(list.shuffled(), 0) }) { Text("Shuffle", color = Accent) }
+        TextButton(onClick = { vm.play(list, 0, sourceId, sourceName) }) { Text("Play all", color = Accent) }
+        TextButton(onClick = { vm.play(list.shuffled(), 0, sourceId, sourceName) }) { Text("Shuffle", color = Accent) }
         if (clearable) TextButton(onClick = { vm.clearRecent() }) { Text("Clear", color = Dim) }
     }
     LazyColumn(Modifier.fillMaxSize()) {
         itemsIndexed(list, key = { i, t -> "$i-${t.id}" }) { i, t ->
-            TrackRow(t, vm.current?.id == t.id, vm.isFavorite(t.id), { vm.play(list, i) }, { vm.toggleFavorite(t) }, { vm.addToQueue(t) })
+            TrackRow(t, vm.current?.id == t.id, vm.isFavorite(t.id), { vm.play(list, i, sourceId, sourceName) }, { vm.toggleFavorite(t) }, { vm.addToQueue(t) })
         }
     }
 }
@@ -1166,13 +1192,23 @@ fun NowPlayingScreen(vm: PlayerVM, onClose: () -> Unit) {
             title = {
                 Column(horizontalAlignment = Alignment.CenterHorizontally) {
                     Text(if (showQueue) "Up next" else "Now Playing", color = MaterialTheme.colorScheme.onBackground, style = MaterialTheme.typography.titleMedium)
-                    Text(if (showQueue) "Your queue" else vm.queue.takeIf { it.size > 1 }?.let { "Track ${vm.queueIndex + 1} of ${it.size}" } ?: "Rustym", color = Dim, style = MaterialTheme.typography.bodySmall)
+                    Text(
+                        if (showQueue) vm.radioSource ?: "Your queue"
+                        else vm.radioSource ?: vm.queue.takeIf { it.size > 1 }?.let { "Track ${vm.queueIndex + 1} of ${it.size}" } ?: "Rustym",
+                        color = Dim,
+                        style = MaterialTheme.typography.bodySmall,
+                    )
                 }
             },
             navigationIcon = {
                 IconButton(onClick = onClose) { Icon(Icons.Filled.KeyboardArrowDown, "Close", Modifier.size(32.dp), tint = MaterialTheme.colorScheme.onBackground) }
             },
             actions = {
+                if (showQueue && vm.queue.size > vm.queueIndex + 1) {
+                    IconButton(onClick = vm::clearUpNext) {
+                        Icon(Icons.Filled.Delete, "Clear up next", Modifier.size(26.dp), tint = Accent)
+                    }
+                }
                 IconButton(onClick = { showOutput = true }) {
                     Icon(Icons.Filled.Headphones, "Output devices", Modifier.size(26.dp), tint = Accent)
                 }
@@ -1183,7 +1219,15 @@ fun NowPlayingScreen(vm: PlayerVM, onClose: () -> Unit) {
         if (showQueue) {
             LazyColumn(Modifier.weight(1f)) {
                 itemsIndexed(vm.queue) { i, q ->
-                    TrackRow(q, i == vm.queueIndex, vm.isFavorite(q.id), { vm.skipTo(i) }, { vm.toggleFavorite(q) })
+                    TrackRow(
+                        q,
+                        i == vm.queueIndex,
+                        vm.isFavorite(q.id),
+                        { vm.skipTo(i) },
+                        { vm.toggleFavorite(q) },
+                        onPlayNext = { vm.playNext(q) },
+                        onRemove = if (i == vm.queueIndex) null else ({ vm.removeFromQueue(i) }),
+                    )
                 }
             }
         } else if (t != null) {
@@ -1411,6 +1455,12 @@ fun NowPlayingScreen(vm: PlayerVM, onClose: () -> Unit) {
                     if (vm.repeatMode == Player.REPEAT_MODE_ONE) Icons.Filled.RepeatOne else Icons.Filled.Repeat,
                     "Repeat", tint = if (vm.repeatMode == Player.REPEAT_MODE_OFF) Dim else Accent,
                 )
+            }
+        }
+        // Limusic-style explicit radio start; autoplay itself can be toggled in Settings.
+        if (t != null && !t.isLocal) {
+            TextButton(onClick = { vm.startRadio(t) }) {
+                Text(if (vm.radioSource != null) "Restart ${t.title} radio" else "Start ${t.title} radio", color = Accent)
             }
         }
         Spacer(Modifier.size(32.dp))
@@ -1949,6 +1999,12 @@ fun SettingsScreen(vm: PlayerVM, onLogin: () -> Unit) {
         item { SectionTitle("Playback") }
         item {
             SettingsCard {
+                SettingsSwitchRow(
+                    "Autoplay",
+                    "Keep the queue going with songs from YouTube radio",
+                    vm.autoplay,
+                    vm::updateAutoplay,
+                )
                 Text("Playback speed", style = MaterialTheme.typography.titleMedium)
                 val speeds = listOf(0.75f, 1f, 1.25f, 1.5f, 1.75f, 2f)
                 SettingsChips(speeds.map { "${it}x" }, speeds.indexOfFirst { it == vm.playbackSpeed }.coerceAtLeast(0)) { i -> vm.updatePlaybackSpeed(speeds[i]) }

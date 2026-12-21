@@ -8,6 +8,8 @@ import org.schabi.newpipe.extractor.downloader.Downloader
 import org.schabi.newpipe.extractor.downloader.Request
 import org.schabi.newpipe.extractor.downloader.Response
 import org.schabi.newpipe.extractor.exceptions.ReCaptchaException
+import org.schabi.newpipe.extractor.playlist.PlaylistInfo
+import org.schabi.newpipe.extractor.playlist.PlaylistInfoItem
 import org.schabi.newpipe.extractor.search.SearchInfo
 import org.schabi.newpipe.extractor.services.youtube.linkHandler.YoutubeSearchQueryHandlerFactory
 import org.schabi.newpipe.extractor.stream.AudioStream
@@ -86,6 +88,59 @@ object Yt {
         val songs = runCatching { searchWith(q, YoutubeSearchQueryHandlerFactory.MUSIC_SONGS) }.getOrDefault(emptyList())
         if (songs.isNotEmpty()) return songs
         return searchWith(q, YoutubeSearchQueryHandlerFactory.VIDEOS).filter { it.durationSec in 30..900 }
+    }
+
+    /** Search with an explicit NewPipe filter (songs, playlists, etc.). */
+    fun searchWithFilter(query: String, filter: String, limit: Int = 30): List<Track> {
+        init()
+        val q = query.trim()
+        if (q.isEmpty()) return emptyList()
+        return searchWith(q, filter).distinctBy { it.id }.take(limit)
+    }
+
+    /**
+     * Tracks YouTube itself offers after [videoId]. This is the signed-out equivalent of
+     * Limusic's radio seed, and is what keeps autoplay moving when no account is present.
+     */
+    @Throws(Exception::class)
+    fun related(videoId: String, limit: Int = 20): List<Track> {
+        init()
+        val info = StreamInfo.getInfo(WATCH_URL + videoId)
+        return info.relatedItems
+            .filterIsInstance<StreamInfoItem>()
+            .mapNotNull(::toTrack)
+            .filter { it.id != videoId && it.durationSec in 20..3600 }
+            .distinctBy { it.id }
+            .take(limit)
+    }
+
+    /** Public playlist cards for a discovery query (e.g. "chill mixes"). */
+    @Throws(Exception::class)
+    fun playlistHints(query: String, limit: Int = 6): List<PlaylistHint> {
+        init()
+        val q = query.trim()
+        if (q.isEmpty()) return emptyList()
+        val service = ServiceList.YouTube
+        val handler = service.searchQHFactory.fromQuery(q, listOf(YoutubeSearchQueryHandlerFactory.MUSIC_PLAYLISTS), "")
+        val info = SearchInfo.getInfo(service, handler)
+        return info.relatedItems.filterIsInstance<PlaylistInfoItem>().mapNotNull { item ->
+            val url = item.url.takeIf { it.startsWith("http") } ?: return@mapNotNull null
+            val title = item.name.orEmpty().ifBlank { return@mapNotNull null }
+            val thumb = item.thumbnails.maxByOrNull { it.height }?.url.orEmpty()
+            PlaylistHint(url, title, thumb)
+        }.distinctBy { it.url }.take(limit)
+    }
+
+    /** Tracks inside a public playlist, accepting either a full URL or a playlist id. */
+    @Throws(Exception::class)
+    fun playlistTracks(urlOrId: String, limit: Int = 30): List<Track> {
+        init()
+        val raw = urlOrId.trim()
+        if (raw.isEmpty()) return emptyList()
+        val url = if (raw.startsWith("http")) raw else "https://www.youtube.com/playlist?list=$raw"
+        val info = PlaylistInfo.getInfo(ServiceList.YouTube, url)
+        return info.relatedItems.filterIsInstance<StreamInfoItem>().mapNotNull(::toTrack)
+            .distinctBy { it.id }.take(limit)
     }
 
     // ---- stream URLs ----

@@ -14,6 +14,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Favorite
 import androidx.compose.material.icons.filled.FavoriteBorder
+import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.MusicNote
 import androidx.compose.material.icons.filled.PlaylistAdd
 import androidx.compose.material3.Icon
@@ -62,6 +63,8 @@ fun TrackRow(
     onClick: () -> Unit,
     onFav: () -> Unit,
     onQueue: (() -> Unit)? = null,
+    onPlayNext: (() -> Unit)? = null,
+    onRemove: (() -> Unit)? = null,
 ) {
     ListItem(
         modifier = Modifier.clickable(onClick = onClick),
@@ -91,6 +94,12 @@ fun TrackRow(
             Row(verticalAlignment = Alignment.CenterVertically) {
                 if (onQueue != null) {
                     IconButton(onClick = onQueue) { Icon(Icons.Filled.PlaylistAdd, "Add to queue", tint = Dim) }
+                }
+                if (onPlayNext != null) {
+                    IconButton(onClick = onPlayNext) { Icon(Icons.Filled.PlaylistAdd, "Play next", tint = Dim) }
+                }
+                if (onRemove != null) {
+                    IconButton(onClick = onRemove) { Icon(Icons.Filled.Delete, "Remove from queue", tint = Dim) }
                 }
                 IconButton(onClick = onFav) {
                     Icon(

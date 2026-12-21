@@ -203,7 +203,7 @@ fun HomeScreen(vm: PlayerVM, onLogin: () -> Unit) {
                 HomeMoods.keys.forEach { m ->
                     FilterChip(
                         selected = mood == m,
-                        onClick = { vm.setHomeMood(m) },
+                        onClick = { vm.selectHomeMood(m) },
                         label = { Text(m) },
                         colors = FilterChipDefaults.filterChipColors(
                             containerColor = Surface2,

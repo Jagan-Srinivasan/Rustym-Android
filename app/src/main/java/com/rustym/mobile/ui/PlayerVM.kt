@@ -909,7 +909,7 @@ class PlayerVM(app: Application) : AndroidViewModel(app) {
     // ---- Home ----
 
     /** Changing mood is an explicit content change, so it refreshes the already-loaded page. */
-    fun setHomeMood(mood: String) {
+    fun selectHomeMood(mood: String) {
         if (homeMood == mood) return
         homeMood = mood
         refreshHome()

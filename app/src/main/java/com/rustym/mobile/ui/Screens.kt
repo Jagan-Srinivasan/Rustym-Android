@@ -495,9 +495,16 @@ fun SearchScreen(vm: PlayerVM) {
         suggestions = emptyList()
         saveRecent(q)
         scope.launch {
-            val r = withContext(Dispatchers.IO) { runCatching { Yt.search(q) } }
+            val r = withContext(Dispatchers.IO) {
+                runCatching {
+                    val primary = runCatching {
+                        if (vm.account != null) Ytm.search(q) else Yt.search(q)
+                    }.getOrNull()
+                    if (!primary.isNullOrEmpty()) primary else Yt.search(q)
+                }
+            }
             loading = false
-            r.onSuccess { results = it; vm.prefetchTracks(it.take(7)) }
+            r.onSuccess { results = it; vm.prefetchTracks(it.take(10)) }
                 .onFailure { error = "Search failed: ${it.message ?: "network error"}" }
         }
     }
@@ -546,6 +553,26 @@ fun SearchScreen(vm: PlayerVM) {
             }
             list != null && list.isEmpty() -> EmptyNote("Nothing found for \"$query\".")
             list != null -> {
+                val top = list.firstOrNull()
+                if (top != null) {
+                    Surface(
+                        modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp).clickable { vm.play(list, 0) },
+                        shape = RoundedCornerShape(16.dp),
+                        color = Surface2,
+                    ) {
+                        Row(Modifier.padding(12.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                            Art(top.thumb, 72.dp, corner = 12.dp)
+                            Column(Modifier.weight(1f)) {
+                                Text("Top result", color = Dim, style = MaterialTheme.typography.labelMedium)
+                                Text(top.title, maxLines = 2, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.titleMedium)
+                                Text(top.artist, color = Dim, maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.bodySmall)
+                            }
+                            FilledIconButton(onClick = { vm.play(list, 0) }, colors = ButtonDefaults.filledIconButtonColors(containerColor = Accent)) {
+                                Icon(Icons.Filled.PlayArrow, "Play")
+                            }
+                        }
+                    }
+                }
                 Row(Modifier.fillMaxWidth().padding(start = 16.dp, end = 8.dp, top = 4.dp), verticalAlignment = Alignment.CenterVertically) {
                     Text("Songs", style = MaterialTheme.typography.titleMedium, modifier = Modifier.weight(1f))
                     TextButton(onClick = { results = null; query = ""; suggestions = emptyList() }) { Text("Back to explore", color = Accent) }
@@ -571,7 +598,7 @@ fun SearchScreen(vm: PlayerVM) {
                         Modifier.fillMaxWidth().clickable { doSearch(s) }.padding(horizontal = 16.dp, vertical = 12.dp),
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
-                        Icon(Icons.Filled.History, null, Modifier.size(20.dp), tint = Dim)
+                        Icon(Icons.Filled.Search, null, Modifier.size(20.dp), tint = Dim)
                         Text(s, Modifier.padding(start = 14.dp), maxLines = 1, overflow = TextOverflow.Ellipsis)
                     }
                 }

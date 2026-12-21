@@ -257,6 +257,15 @@ object Ytm {
         }
     }
 
+    /** Search YouTube Music (InnerTube) and return playable songs. */
+    @Throws(IOException::class)
+    fun search(query: String): List<Track> {
+        val q = query.trim()
+        if (q.isEmpty()) return emptyList()
+        val resp = call("search", JSONObject().put("query", q))
+        return tracksIn(resp).distinctBy { it.id }
+    }
+
     /** Live search suggestions from YouTube Music (music/get_search_suggestions). */
     fun searchSuggestions(input: String): List<String> {
         if (input.isBlank()) return emptyList()

@@ -302,7 +302,9 @@ class PlayerVM(app: Application) : AndroidViewModel(app) {
 
     fun prefetchTracks(tracks: List<Track>) {
         if (tracks.isEmpty()) return
-        viewModelScope.launch(Dispatchers.IO) { tracks.distinctBy { it.id }.forEach { AudioCache.prefetch(it) } }
+        viewModelScope.launch(Dispatchers.IO) {
+            tracks.distinctBy { it.id }.map { t -> async { AudioCache.prefetch(t) } }.awaitAll()
+        }
     }
 
     fun addToQueue(t: Track) {

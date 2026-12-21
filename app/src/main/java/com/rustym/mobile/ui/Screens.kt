@@ -277,31 +277,31 @@ fun HomeScreen(vm: PlayerVM, onLogin: () -> Unit) {
                     horizontalArrangement = Arrangement.spacedBy(12.dp),
                 ) {
                     itemsIndexed(p.take(12), key = { i, t -> "qp-$i-${t.id}" }) { i, t ->
-                        Box(
+                        Column(
                             Modifier
-                                .width(180.dp)
-                                .height(220.dp)
-                                .clip(RoundedCornerShape(20.dp))
+                                .width(144.dp)
                                 .clickable {
                                     val list = p.take(12)
                                     vm.play(list, list.indexOfFirst { it.id == t.id }.coerceAtLeast(0))
                                 },
+                            verticalArrangement = Arrangement.spacedBy(6.dp),
                         ) {
-                            coil.compose.AsyncImage(
-                                model = t.thumb.replace(Regex("=w\\d+-h\\d+"), "=w544-h544"),
-                                contentDescription = null,
-                                modifier = Modifier.fillMaxSize(),
-                                contentScale = androidx.compose.ui.layout.ContentScale.Crop,
-                            )
                             Box(
-                                Modifier.fillMaxSize().background(
-                                    Brush.verticalGradient(listOf(Color.Transparent, Color.Black.copy(alpha = 0.85f)))
-                                ),
-                            )
-                            Column(Modifier.align(Alignment.BottomStart).padding(12.dp)) {
-                                Text(t.title, color = Color.White, style = MaterialTheme.typography.titleMedium, maxLines = 2, overflow = TextOverflow.Ellipsis)
-                                Text(t.artist, color = Color.White.copy(alpha = 0.75f), style = MaterialTheme.typography.bodySmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                Modifier
+                                    .fillMaxWidth()
+                                    .aspectRatio(1f)
+                                    .clip(RoundedCornerShape(8.dp))
+                                    .background(Surface1),
+                            ) {
+                                coil.compose.AsyncImage(
+                                    model = t.thumb.replace(Regex("=w\\d+-h\\d+"), "=w288-h288"),
+                                    contentDescription = null,
+                                    modifier = Modifier.fillMaxSize(),
+                                    contentScale = androidx.compose.ui.layout.ContentScale.Crop,
+                                )
                             }
+                            Text(t.title, style = MaterialTheme.typography.titleSmall, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                            Text(t.artist, color = Dim, style = MaterialTheme.typography.bodySmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
                         }
                     }
                 }
@@ -316,31 +316,31 @@ fun HomeScreen(vm: PlayerVM, onLogin: () -> Unit) {
                     horizontalArrangement = Arrangement.spacedBy(12.dp),
                 ) {
                     itemsIndexed(shelf.tracks.take(12), key = { i, t -> "sh-${shelf.title}-$i-${t.id}" }) { i, t ->
-                        Box(
+                        Column(
                             Modifier
-                                .width(160.dp)
-                                .height(200.dp)
-                                .clip(RoundedCornerShape(16.dp))
+                                .width(144.dp)
                                 .clickable {
                                     val list = shelf.tracks.take(12)
                                     vm.play(list, list.indexOfFirst { it.id == t.id }.coerceAtLeast(0))
                                 },
+                            verticalArrangement = Arrangement.spacedBy(6.dp),
                         ) {
-                            coil.compose.AsyncImage(
-                                model = t.thumb.replace(Regex("=w\\d+-h\\d+"), "=w320-h320"),
-                                contentDescription = null,
-                                modifier = Modifier.fillMaxSize(),
-                                contentScale = androidx.compose.ui.layout.ContentScale.Crop,
-                            )
                             Box(
-                                Modifier.fillMaxSize().background(
-                                    Brush.verticalGradient(listOf(Color.Transparent, Color.Black.copy(alpha = 0.85f))),
-                                ),
-                            )
-                            Column(Modifier.align(Alignment.BottomStart).padding(10.dp)) {
-                                Text(t.title, color = Color.White, style = MaterialTheme.typography.titleSmall, maxLines = 2, overflow = TextOverflow.Ellipsis)
-                                Text(t.artist, color = Color.White.copy(alpha = 0.75f), style = MaterialTheme.typography.bodySmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                Modifier
+                                    .fillMaxWidth()
+                                    .aspectRatio(1f)
+                                    .clip(RoundedCornerShape(8.dp))
+                                    .background(Surface1),
+                            ) {
+                                coil.compose.AsyncImage(
+                                    model = t.thumb.replace(Regex("=w\\d+-h\\d+"), "=w288-h288"),
+                                    contentDescription = null,
+                                    modifier = Modifier.fillMaxSize(),
+                                    contentScale = androidx.compose.ui.layout.ContentScale.Crop,
+                                )
                             }
+                            Text(t.title, style = MaterialTheme.typography.titleSmall, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                            Text(t.artist, color = Dim, style = MaterialTheme.typography.bodySmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
                         }
                     }
                 }

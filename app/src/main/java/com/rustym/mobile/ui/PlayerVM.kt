@@ -63,6 +63,41 @@ val HomeMoods = linkedMapOf(
     "Romance" to "romantic love songs",
 )
 
+private val MoodQueryPools: Map<String, List<String>> = mapOf(
+    "All" to listOf(
+        "top hits this week", "new music mix", "trending songs now", "viral hits music",
+        "best new songs", "popular songs right now", "global hits playlist", "fresh pop hits",
+    ),
+    "Relax" to listOf(
+        "relaxing soft songs", "chill acoustic songs", "lofi chill mix", "calm evening music",
+        "peaceful indie songs", "easy listening music", "soft pop chill", "relaxing vibe songs",
+    ),
+    "Sleep" to listOf(
+        "sleep music calm", "ambient sleep sounds", "soft piano sleep", "night calm music",
+        "deep sleep relaxing music", "dreamy ambient music", "calm instrumental sleep", "soothing night songs",
+    ),
+    "Energize" to listOf(
+        "workout energy hits", "pump up songs", "high energy pop", "gym motivation music",
+        "upbeat hits", "dance workout music", "hype songs", "energetic pop hits",
+    ),
+    "Romance" to listOf(
+        "romantic love songs", "love ballads", "romantic hits", "soft love songs",
+        "romantic acoustic", "best love songs", "r&b love songs", "romantic pop songs",
+    ),
+)
+
+private val TrendingQueryPool = listOf(
+    "Trending hits", "New music this week", "Top charts songs", "Viral songs now",
+    "Hot new releases", "Trending music mix",
+)
+
+private fun pickMoodQueries(mood: String, count: Int): List<String> {
+    val pool = MoodQueryPools[mood] ?: listOf(HomeMoods[mood] ?: "top hits this week")
+    return pool.shuffled().take(count.coerceAtLeast(1))
+}
+
+private fun pickTrendingQuery(): String = TrendingQueryPool.random()
+
 /** Connects the UI to PlaybackService and exposes the player state to Compose. */
 class PlayerVM(app: Application) : AndroidViewModel(app) {
     private val library = Library(app)
@@ -924,40 +959,52 @@ class PlayerVM(app: Application) : AndroidViewModel(app) {
         if (force) homeJob?.cancel() else if (homeLoadStarted) return
         homeLoadStarted = true
         val mood = homeMood
-        val seeds = (recent + topPlayed.map { it.first }).distinctBy { it.id }.take(3)
+        val seeds = (recent + topPlayed.map { it.first }).distinctBy { it.id }.take(4)
         val refreshTrending = homeTrending.isNullOrEmpty() || force
+        val previousPicks = homePicks
         homeJob = viewModelScope.launch {
             homeRefreshing = force
             homeFailed = false
             if (force) {
                 Recommendations.clearCache()
-                homePicks = null
-                homeShelves = null
             }
             val primary = withContext(Dispatchers.IO) {
                 runCatching {
                     if (Auth.loggedIn) {
-                        val res = Ytm.home()
+                        val res = Ytm.home().filter { it.tracks.isNotEmpty() }
                         val quick = res.firstOrNull { it.title.contains("Quick", ignoreCase = true) } ?: res.firstOrNull()
-                        val quickIds = quick?.tracks?.map { it.id }?.toSet().orEmpty()
+                        val quickTracks = quick?.tracks.orEmpty().shuffled().take(20)
+                        val quickIds = quickTracks.map { it.id }.toSet()
+                        val rest = res.filterNot { it === quick }.shuffled()
                         Pair(
-                            quick?.tracks.orEmpty(),
-                            Recommendations.dedupeShelves(
-                                res.filterNot { it === quick },
-                                excludeIds = quickIds,
-                                maxShelves = 4,
-                                perShelf = 12,
-                            ),
+                            quickTracks,
+                            Recommendations.dedupeShelves(rest, excludeIds = quickIds, maxShelves = 5, perShelf = 12),
                         )
                     } else {
-                        Pair(Yt.search(HomeMoods[mood] ?: "top hits this week"), emptyList<Shelf>())
+                        val queries = pickMoodQueries(mood, 3)
+                        val results = coroutineScope {
+                            queries.map { q ->
+                                async { runCatching { Yt.search(q) }.getOrDefault(emptyList()) }
+                            }.awaitAll()
+                        }
+                        val picks = results.flatten().distinctBy { it.id }.shuffled().take(24)
+                        val pickIds = picks.map { it.id }.toSet()
+                        val overflow = results.drop(1).flatten().distinctBy { it.id }
+                            .filterNot { it.id in pickIds }
+                            .shuffled().take(12)
+                        val shelves = if (overflow.isNotEmpty()) listOf(Shelf("Fresh for you", overflow)) else emptyList()
+                        Pair(picks, shelves)
                     }
                 }.getOrNull()
             }
             ensureActive()
             if (primary == null) {
-                homePicks = emptyList()
-                homeFailed = true
+                if (previousPicks.isNullOrEmpty()) {
+                    homePicks = emptyList()
+                    homeFailed = true
+                } else {
+                    message = "Couldn't refresh recommendations. Check your connection."
+                }
                 homeRefreshing = false
                 return@launch
             }
@@ -969,15 +1016,32 @@ class PlayerVM(app: Application) : AndroidViewModel(app) {
             // single load, so leaving and reopening the Home tab cannot start it again.
             delay(600)
             val extra = withContext(Dispatchers.IO) {
+                val moodQueries = pickMoodQueries(mood, 3)
                 val discovered = runCatching {
-                    Recommendations.becauseShelves(seeds, maxShelves = 1, perShelf = 6) +
-                        Recommendations.playlistShelves(
-                            "${HomeMoods[mood] ?: "chill"} playlist mixes",
-                            maxPlaylists = 1,
-                            perPlaylist = 8,
-                        )
+                    val because = Recommendations.becauseShelves(seeds.shuffled(), maxShelves = 2, perShelf = 8)
+                    val mixes = moodQueries.take(2).mapNotNull { q ->
+                        Recommendations.playlistShelves("$q playlist mixes", maxPlaylists = 1, perPlaylist = 10).firstOrNull()
+                    }
+                    val fresh = runCatching {
+                        val q = moodQueries.lastOrNull() ?: (HomeMoods[mood] ?: "new music")
+                        val t = Yt.search(q).distinctBy { it.id }.shuffled().take(12)
+                        if (t.isEmpty()) null else Shelf(if (mood == "All") "Discover something new" else "$mood picks for you", t)
+                    }.getOrNull()
+                    val artistShelf = runCatching {
+                        val seed = seeds.shuffled().firstOrNull { !it.isLocal && it.artist.isNotBlank() }
+                        if (seed == null) null else {
+                            val t = Yt.search("${seed.artist} mix songs").filterNot { it.id == seed.id }
+                                .distinctBy { it.id }.shuffled().take(10)
+                            if (t.isEmpty()) null else Shelf("More like ${seed.artist}", t)
+                        }
+                    }.getOrNull()
+                    listOfNotNull(fresh, artistShelf) + because + mixes
                 }.getOrDefault(emptyList())
-                val trend = if (refreshTrending) runCatching { Yt.search("Trending hits") }.getOrNull() else null
+                val trend = if (refreshTrending) {
+                    runCatching {
+                        Yt.search(pickTrendingQuery()).distinctBy { it.id }.shuffled().take(20)
+                    }.getOrNull()
+                } else null
                 Pair(discovered, trend)
             }
             ensureActive()
@@ -985,7 +1049,7 @@ class PlayerVM(app: Application) : AndroidViewModel(app) {
             homeShelves = Recommendations.dedupeShelves(
                 homeShelves.orEmpty() + extra.first,
                 excludeIds = quickIds,
-                maxShelves = 6,
+                maxShelves = 8,
                 perShelf = 12,
             )
             if (extra.second != null) homeTrending = extra.second

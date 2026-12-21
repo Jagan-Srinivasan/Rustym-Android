@@ -396,9 +396,12 @@ class PlayerVM(app: Application) : AndroidViewModel(app) {
                             palette.lightMutedSwatch,
                             palette.dominantSwatch,
                         )
-                        // Prefer a swatch that is bright enough to read on a dark background.
+                        // Prefer a bright swatch, but still theme dark/grey/brown covers by letting
+                        // ThemeStore lift the darkest available swatch to a readable contrast.
                         val chosen = candidates.firstOrNull { swatch ->
                             androidx.core.graphics.ColorUtils.calculateLuminance(swatch.rgb) >= 0.25
+                        } ?: candidates.maxByOrNull { swatch ->
+                            androidx.core.graphics.ColorUtils.calculateLuminance(swatch.rgb)
                         }
                         chosen?.rgb
                     }

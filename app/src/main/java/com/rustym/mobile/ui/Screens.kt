@@ -209,7 +209,7 @@ fun HomeScreen(vm: PlayerVM, onLogin: () -> Unit) {
                             containerColor = Surface2,
                             labelColor = MaterialTheme.colorScheme.onBackground,
                             selectedContainerColor = tint,
-                            selectedLabelColor = Color.White,
+                            selectedLabelColor = OnAccent,
                         ),
                     )
                 }
@@ -547,7 +547,7 @@ fun SearchScreen(vm: PlayerVM) {
                                 Text(top.title, maxLines = 2, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.titleMedium)
                                 Text(top.artist, color = Dim, maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.bodySmall)
                             }
-                            FilledIconButton(onClick = { vm.play(list, 0) }, colors = androidx.compose.material3.IconButtonDefaults.filledIconButtonColors(containerColor = Accent)) {
+                            FilledIconButton(onClick = { vm.play(list, 0) }, colors = androidx.compose.material3.IconButtonDefaults.filledIconButtonColors(containerColor = Accent, contentColor = OnAccent)) {
                                 Icon(Icons.Filled.PlayArrow, "Play")
                             }
                         }
@@ -675,7 +675,7 @@ private fun LibTabCard(label: String, icon: ImageVector, sub: String, selected: 
             Modifier.size(36.dp).background(if (selected) Accent else Surface2, CircleShape),
             Alignment.Center,
         ) {
-            Icon(icon, null, Modifier.size(20.dp), tint = if (selected) Color.White else Dim)
+            Icon(icon, null, Modifier.size(20.dp), tint = if (selected) OnAccent else Dim)
         }
         Text(
             label, Modifier.padding(top = 10.dp), maxLines = 1, overflow = TextOverflow.Ellipsis,
@@ -815,7 +815,7 @@ private fun SpotifyImportCard(vm: PlayerVM) {
     Surface(shape = RoundedCornerShape(18.dp), color = Surface1, modifier = Modifier.fillMaxWidth().padding(16.dp)) {
         Row(Modifier.padding(12.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
             Box(Modifier.size(46.dp).clip(RoundedCornerShape(14.dp)).background(Accent), contentAlignment = Alignment.Center) {
-                Icon(Icons.Filled.QueueMusic, null, tint = Color.White)
+                Icon(Icons.Filled.QueueMusic, null, tint = OnAccent)
             }
             Column(Modifier.weight(1f)) {
                 Text("Import Spotify playlist", style = MaterialTheme.typography.titleSmall)
@@ -1602,7 +1602,7 @@ private fun NowPlayingTutorial(onDone: () -> Unit) {
             Button(
                 onClick = onDone,
                 modifier = Modifier.padding(top = 10.dp),
-                colors = ButtonDefaults.buttonColors(containerColor = Accent, contentColor = Color.White),
+                colors = ButtonDefaults.buttonColors(containerColor = Accent, contentColor = OnAccent),
             ) { Text("Got it") }
         }
     }
@@ -1613,7 +1613,7 @@ private fun NowPlayingHint(icon: ImageVector, title: String, sub: String) {
     Surface(shape = RoundedCornerShape(16.dp), color = Color.White.copy(alpha = 0.08f)) {
         Row(Modifier.padding(horizontal = 14.dp, vertical = 12.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
             Box(Modifier.size(40.dp).clip(CircleShape).background(Accent), contentAlignment = Alignment.Center) {
-                Icon(icon, null, Modifier.size(22.dp), tint = Color.White)
+                Icon(icon, null, Modifier.size(22.dp), tint = OnAccent)
             }
             Column {
                 Text(title, color = Color.White, style = MaterialTheme.typography.titleSmall)
@@ -1816,7 +1816,7 @@ private fun SettingsChips(options: List<String>, selected: Int, onSelect: (Int) 
                     containerColor = Surface2,
                     labelColor = MaterialTheme.colorScheme.onBackground,
                     selectedContainerColor = Accent,
-                    selectedLabelColor = Color.White,
+                    selectedLabelColor = OnAccent,
                 ),
             )
         }
@@ -1925,8 +1925,8 @@ fun SettingsScreen(vm: PlayerVM, onLogin: () -> Unit) {
                     ThemeStore.accentChoices.forEach { colour ->
                         Box(
                             Modifier.size(34.dp).clip(CircleShape).background(colour)
-                                .border(if (ThemeStore.palette.accent == colour) 3.dp else 1.dp,
-                                    if (ThemeStore.palette.accent == colour) MaterialTheme.colorScheme.onBackground else Dim, CircleShape)
+                                .border(if (ThemeStore.selectedAccent == colour) 3.dp else 1.dp,
+                                    if (ThemeStore.selectedAccent == colour) MaterialTheme.colorScheme.onBackground else Dim, CircleShape)
                                 .clickable { ThemeStore.selectAccent(colour) }
                         )
                     }

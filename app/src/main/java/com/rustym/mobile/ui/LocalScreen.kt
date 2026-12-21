@@ -89,7 +89,7 @@ fun LocalScreen(vm: PlayerVM) {
                 Button(onClick = {
                     if (asked) ctx.startActivity(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:${ctx.packageName}")))
                     else permLauncher.launch(permission)
-                }, colors = ButtonDefaults.buttonColors(containerColor = Accent)) {
+                }, colors = ButtonDefaults.buttonColors(containerColor = Accent, contentColor = OnAccent)) {
                     Text(if (asked) "Open app settings" else "Allow access to music")
                 }
                 OutlinedButton(onClick = { picker.launch(arrayOf("audio/*")) }, modifier = Modifier.padding(top = 12.dp)) {

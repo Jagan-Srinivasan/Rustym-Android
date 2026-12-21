@@ -25,6 +25,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalView
+import androidx.core.graphics.ColorUtils
 import androidx.core.view.WindowCompat
 
 /** One complete colour set. Every screen reads its colours from the active Palette. */
@@ -38,6 +39,56 @@ class Palette(
     val surface2: Color,
     val dim: Color,
     val onBg: Color,
+) {
+    /** Glyph colour for icons/text drawn on top of [accent]. Prefers white unless Ink is much clearer. */
+    val onAccent: Color
+        get() {
+            val onWhite = ColorUtils.calculateContrast(accent.toArgb(), Color.White.toArgb())
+            val onInk = ColorUtils.calculateContrast(accent.toArgb(), Ink.toArgb())
+            return if (onInk > onWhite * 1.6f) Ink else Color.White
+        }
+}
+
+private val Ink = Color(0xFF121216)
+
+/** Keep a usable accent on both dark and light surfaces without throwing away the song's hue. */
+private fun Palette.withAccentColor(color: Color) = Palette(name, isLight, color, bg, surface1, surface2, dim, onBg)
+
+/** Lift dark/grey/brown artwork colours until icons drawn with them stay visible. */
+private fun Palette.withSafeAccent(fallback: Color): Palette =
+    withAccentColor(readableAccent(accent, listOf(bg, surface1, surface2), isLight, fallback))
+
+private fun readableAccent(color: Color, backgrounds: List<Color>, isLight: Boolean, fallback: Color): Color {
+    var result = color
+    val hsv = FloatArray(3)
+    ColorUtils.colorToHSV(result.toArgb(), hsv)
+
+    // Near-grey artwork has no hue to preserve; borrow the chosen accent's hue so it still reads
+    // as a colour instead of a flat grey that disappears into the background.
+    if (hsv[1] < 0.18f) {
+        val preferred = FloatArray(3)
+        ColorUtils.colorToHSV(fallback.toArgb(), preferred)
+        result = Color(
+            ColorUtils.HSVToColor(
+                floatArrayOf(preferred[0], 0.35f, hsv[2].coerceAtLeast(0.45f)),
+            ),
+        )
+    }
+
+    val target = if (isLight) Color.Black else Color.White
+    val minContrast = 4.5f
+    for (ignored in 0 until 24) {
+        if (backgrounds.all { ColorUtils.calculateContrast(result.toArgb(), it.toArgb()) >= minContrast }) break
+        result = mix(result, target, 0.08f)
+    }
+    return result
+}
+
+private fun mix(a: Color, b: Color, t: Float) = Color(
+    red = a.red * (1 - t) + b.red * t,
+    green = a.green * (1 - t) + b.green * t,
+    blue = a.blue * (1 - t) + b.blue * t,
+    alpha = 1f,
 )
 
 val MidnightPalette = Palette(
@@ -74,6 +125,9 @@ object ThemeStore {
 
     var palette by mutableStateOf(MidnightPalette)
         private set
+    /** The raw user choice, before contrast correction (settings highlight uses this). */
+    var selectedAccent by mutableStateOf(MidnightPalette.accent)
+        private set
     var glassEffects by mutableStateOf(true)
         private set
     var useDynamicColors by mutableStateOf(false)
@@ -91,20 +145,22 @@ object ThemeStore {
         prefs = p
         val saved = p.getString(KEY, null)
         basePalette = AllPalettes.firstOrNull { it.name == saved } ?: MidnightPalette
-        val accent = p.getInt(ACCENT_KEY, basePalette.accent.toArgb())
+        val accent = Color(p.getInt(ACCENT_KEY, basePalette.accent.toArgb()))
+        selectedAccent = accent
         glassEffects = p.getBoolean(GLASS_KEY, true)
         useDynamicColors = p.getBoolean(DYNAMIC_KEY, false)
-        palette = basePalette.withAccent(Color(accent))
+        palette = basePalette.withSafeAccent(accent)
     }
 
     fun select(p: Palette) {
         basePalette = p
-        palette = p.withAccent(palette.accent)
+        palette = p.withSafeAccent(palette.accent)
         prefs?.edit()?.putString(KEY, p.name)?.apply()
     }
 
     fun selectAccent(color: Color) {
-        palette = basePalette.withAccent(color)
+        selectedAccent = color
+        palette = basePalette.withSafeAccent(color)
         prefs?.edit()?.putInt(ACCENT_KEY, color.toArgb())?.apply()
     }
 
@@ -120,17 +176,11 @@ object ThemeStore {
     }
 
     /** Colours the whole app from the last played song: accent + tinted background/surfaces.
-     *  Falls back to the chosen base accent when the extracted colour is too dark to read. */
+     *  Dark/grey/brown swatches are contrast-lifted instead of making icon glyphs disappear. */
     fun applyArtworkAccent(color: Color) {
-        val luminance = androidx.core.graphics.ColorUtils.calculateLuminance(color.toArgb())
-        if (luminance < 0.25) {
-            palette = basePalette.withAccent(basePalette.accent)
-            return
-        }
-        palette = basePalette.withArtwork(color)
+        val tinted = basePalette.withArtwork(color)
+        palette = tinted.withSafeAccent(basePalette.accent)
     }
-
-    private fun Palette.withAccent(color: Color) = Palette(name, isLight, color, bg, surface1, surface2, dim, onBg)
 
     /** Blend the artwork colour into bg + surfaces so every section follows the song. */
     private fun Palette.withArtwork(color: Color): Palette {
@@ -148,13 +198,6 @@ object ThemeStore {
             dim = dim, onBg = onBg,
         )
     }
-
-    private fun mix(a: Color, b: Color, t: Float) = Color(
-        red = a.red * (1 - t) + b.red * t,
-        green = a.green * (1 - t) + b.green * t,
-        blue = a.blue * (1 - t) + b.blue * t,
-        alpha = 1f,
-    )
 }
 
 val LocalPalette = staticCompositionLocalOf { MidnightPalette }
@@ -170,12 +213,16 @@ val Surface2: Color
     @Composable @ReadOnlyComposable get() = LocalPalette.current.surface2
 val Dim: Color
     @Composable @ReadOnlyComposable get() = LocalPalette.current.dim
+val OnAccent: Color
+    @Composable @ReadOnlyComposable get() = LocalPalette.current.onAccent
 
 private fun Palette.toScheme(): ColorScheme {
     val base = if (isLight) lightColorScheme() else darkColorScheme()
     return base.copy(
         primary = accent,
-        onPrimary = Color.White,
+        onPrimary = accent.onAccent,
+        primaryContainer = accent,
+        onPrimaryContainer = accent.onAccent,
         background = bg,
         onBackground = onBg,
         surface = surface1,
@@ -205,7 +252,7 @@ fun RustymTheme(content: @Composable () -> Unit) {
             accent = dyn.primary, bg = dyn.background,
             surface1 = dyn.surfaceContainerLow, surface2 = dyn.surfaceContainer,
             dim = dyn.onSurfaceVariant, onBg = dyn.onBackground,
-        )
+        ).withSafeAccent(ThemeStore.selectedAccent)
     } else base
     val view = LocalView.current
     if (!view.isInEditMode) {

@@ -282,9 +282,8 @@ class PlayerVM(app: Application) : AndroidViewModel(app) {
                         )
                         // Prefer a swatch that is bright enough to read on a dark background.
                         val chosen = candidates.firstOrNull { swatch ->
-                            val c = Color(swatch.rgb)
-                            (0.2126f * c.red + 0.7152f * c.green + 0.0722f * c.blue) >= 0.18f
-                        } ?: candidates.firstOrNull()
+                            androidx.core.graphics.ColorUtils.calculateLuminance(swatch.rgb) >= 0.25
+                        }
                         chosen?.rgb
                     }
                 }.getOrNull()

@@ -105,8 +105,12 @@ object Yt {
     @Throws(Exception::class)
     fun related(videoId: String, limit: Int = 20): List<Track> {
         init()
-        val info = StreamInfo.getInfo(WATCH_URL + videoId)
-        return info.relatedItems
+        // StreamInfo.getInfo() also resolves audio/video streams and ciphers, which is far too
+        // expensive for recommendations. The extractor's related-items collector stops at the
+        // watch page and still gives us the same suggested songs.
+        val extractor = ServiceList.YouTube.getStreamExtractor(WATCH_URL + videoId)
+        extractor.fetchPage()
+        return extractor.relatedItems?.items.orEmpty()
             .filterIsInstance<StreamInfoItem>()
             .mapNotNull(::toTrack)
             .filter { it.id != videoId && it.durationSec in 20..3600 }

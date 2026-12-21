@@ -148,6 +148,7 @@ import com.rustym.mobile.playback.AudioFx
 import com.rustym.mobile.data.Yt
 import com.rustym.mobile.data.Ytm
 import com.rustym.mobile.data.Recommendations
+import com.rustym.mobile.data.thumbnailFor
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -173,20 +174,14 @@ fun HomeScreen(vm: PlayerVM, onLogin: () -> Unit) {
     var reload by remember { mutableStateOf(0) }
     var showLiked by remember { mutableStateOf(false) }
     var trending by remember { mutableStateOf<List<Track>?>(null) }
+    var primaryReady by remember { mutableStateOf(false) }
 
+    // Primary home content first: this is the only work blocking the first populated frame.
     LaunchedEffect(vm.account, mood, reload) {
         failed = false
         picks = null
         shelves = null
-        // Limusic-style discovery: history-based "because you played" shelves plus public playlist
-        // mixes for the selected mood. Done before rendering so quick picks can own every id first.
-        val discovered = withContext(Dispatchers.IO) {
-            runCatching {
-                val seeds = (vm.recent + vm.topPlayed.map { it.first }).distinctBy { it.id }.take(4)
-                Recommendations.becauseShelves(seeds, maxShelves = 2, perShelf = 8) +
-                    Recommendations.playlistShelves("${HomeMoods[mood] ?: "chill"} playlist mixes", maxPlaylists = 2, perPlaylist = 10)
-            }.getOrDefault(emptyList())
-        }
+        primaryReady = false
         if (vm.account != null) {
             val res = withContext(Dispatchers.IO) { runCatching { Ytm.home() }.getOrNull() }
             if (res == null) failed = true else {
@@ -196,24 +191,44 @@ fun HomeScreen(vm: PlayerVM, onLogin: () -> Unit) {
                 picks = quick?.tracks
                 val quickIds = quick?.tracks?.map { it.id }?.toSet().orEmpty()
                 shelves = Recommendations.dedupeShelves(
-                    res.filterNot { it === quick } + discovered,
+                    res.filterNot { it === quick },
                     excludeIds = quickIds,
-                    maxShelves = 6,
+                    maxShelves = 4,
                     perShelf = 12,
                 )
             }
         } else {
             val found = withContext(Dispatchers.IO) { runCatching { Yt.search(HomeMoods[mood] ?: "top hits this week") }.getOrNull() }
             picks = found
-            if (found == null) failed = true else {
-                shelves = Recommendations.dedupeShelves(
-                    discovered,
-                    excludeIds = found.map { it.id }.toSet(),
-                    maxShelves = 6,
-                    perShelf = 12,
-                )
-            }
+            if (found == null) failed = true
         }
+        primaryReady = picks != null || shelves != null
+    }
+
+    // Limusic-style discovery is deliberately deferred: it must never compete with the first
+    // quick-pick/liked artwork loads. It is cached in Recommendations for later mood switches.
+    LaunchedEffect(vm.account, mood, reload, primaryReady) {
+        if (!primaryReady) return@LaunchedEffect
+        delay(600)
+        val discovered = withContext(Dispatchers.IO) {
+            runCatching {
+                val seeds = (vm.recent + vm.topPlayed.map { it.first }).distinctBy { it.id }.take(3)
+                Recommendations.becauseShelves(seeds, maxShelves = 1, perShelf = 6) +
+                    Recommendations.playlistShelves(
+                        "${HomeMoods[mood] ?: "chill"} playlist mixes",
+                        maxPlaylists = 1,
+                        perPlaylist = 8,
+                    )
+            }.getOrDefault(emptyList())
+        }
+        if (discovered.isEmpty()) return@LaunchedEffect
+        val quickIds = picks.orEmpty().map { it.id }.toSet()
+        shelves = Recommendations.dedupeShelves(
+            shelves.orEmpty() + discovered,
+            excludeIds = quickIds,
+            maxShelves = 6,
+            perShelf = 12,
+        )
     }
     // Trending tile next to Liked songs: fetched once.
     LaunchedEffect(Unit) {
@@ -322,7 +337,7 @@ fun HomeScreen(vm: PlayerVM, onLogin: () -> Unit) {
                                     .background(Surface1),
                             ) {
                                 coil.compose.AsyncImage(
-                                    model = t.thumb.replace(Regex("=w\\d+-h\\d+"), "=w288-h288"),
+                                    model = t.thumb.thumbnailFor(288),
                                     contentDescription = null,
                                     modifier = Modifier.fillMaxSize(),
                                     contentScale = androidx.compose.ui.layout.ContentScale.Crop,
@@ -361,7 +376,7 @@ fun HomeScreen(vm: PlayerVM, onLogin: () -> Unit) {
                                     .background(Surface1),
                             ) {
                                 coil.compose.AsyncImage(
-                                    model = t.thumb.replace(Regex("=w\\d+-h\\d+"), "=w288-h288"),
+                                    model = t.thumb.thumbnailFor(288),
                                     contentDescription = null,
                                     modifier = Modifier.fillMaxSize(),
                                     contentScale = androidx.compose.ui.layout.ContentScale.Crop,
@@ -436,7 +451,7 @@ private fun HomePlaylistTile(name: String, tracks: List<Track>, modifier: Modifi
                 val thumb = tracks.firstOrNull()?.thumb
                 if (!thumb.isNullOrBlank()) {
                     coil.compose.AsyncImage(
-                        model = thumb.replace(Regex("=w\\d+-h\\d+"), "=w544-h544"),
+                        model = thumb.thumbnailFor(192),
                         contentDescription = null,
                         modifier = Modifier.fillMaxSize(),
                         contentScale = androidx.compose.ui.layout.ContentScale.Crop,
@@ -1182,7 +1197,7 @@ fun NowPlayingScreen(vm: PlayerVM, onClose: () -> Unit) {
 
     Box(Modifier.fillMaxSize().background(Bg)) {
         if (t != null && t.thumb.isNotBlank()) {
-            coil.compose.AsyncImage(model = t.thumb, contentDescription = null,
+            coil.compose.AsyncImage(model = t.thumb.thumbnailFor(360), contentDescription = null,
                 modifier = Modifier.fillMaxSize().blur(80.dp).background(Bg.copy(alpha = 0.55f)),
                 contentScale = androidx.compose.ui.layout.ContentScale.Crop, alpha = 0.22f)
         }
@@ -1273,7 +1288,7 @@ fun NowPlayingScreen(vm: PlayerVM, onClose: () -> Unit) {
                                 )
                             },
                     ) {
-                        Art(t.thumb.replace(Regex("=w\\d+-h\\d+"), "=w800-h800"), artSize, corner = 26.dp)
+                        Art(t.thumb, artSize, corner = 26.dp, thumbPx = 800)
                         volumePct?.let { pct ->
                             Surface(
                                 shape = RoundedCornerShape(50),

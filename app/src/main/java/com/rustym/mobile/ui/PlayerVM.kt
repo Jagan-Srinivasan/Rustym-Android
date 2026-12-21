@@ -163,9 +163,15 @@ class PlayerVM(app: Application) : AndroidViewModel(app) {
         Auth.onReady {
             if (Auth.loggedIn) {
                 account = Account("Signed in", "")
+                // Favourites are already loaded from disk. Show the cached YouTube likes immediately
+                // instead of blanking the list while a 2,000-song library is fetched again.
+                liked = favorites.filterNot { it.isLocal }.takeIf { it.isNotEmpty() }
                 viewModelScope.launch {
                     runCatching { withContext(Dispatchers.IO) { Ytm.accountInfo() } }
-                        .onSuccess { account = it }
+                        .onSuccess {
+                            account = it
+                            loadLiked(force = true)
+                        }
                         .onFailure { if (it.message.orEmpty().contains("sign in again")) signOut() }
                 }
             }
@@ -858,8 +864,10 @@ class PlayerVM(app: Application) : AndroidViewModel(app) {
 
     fun onSignedIn(a: Account) {
         account = a
-        liked = null; playlists = null; openedPlaylist = null; openedTracks = null; ytError = null
+        liked = favorites.filterNot { it.isLocal }.takeIf { it.isNotEmpty() }
+        playlists = null; openedPlaylist = null; openedTracks = null; ytError = null
         message = "Signed in as ${a.name}"
+        loadLiked(force = true)
     }
 
     fun signOut() {
@@ -900,8 +908,9 @@ class PlayerVM(app: Application) : AndroidViewModel(app) {
         }) { remote ->
             liked = remote
             favorites = library.replaceFavorites(remote + favorites.filter { it.isLocal })
-            // Cache liked tracks in the background. The disk cache is capped and evicts least-recently-used audio.
-            prefetchTracks(remote)
+            // Do not prefetch the whole library here: downloading audio for thousands of liked
+            // songs saturates the network and delays every thumbnail in the list. Playback already
+            // prefetches the active queue window.
         }
     }
 

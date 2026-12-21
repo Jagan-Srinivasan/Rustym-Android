@@ -38,6 +38,25 @@ data class Track(
 const val WATCH_URL = "https://www.youtube.com/watch?v="
 
 /**
+ * Rewrite large YouTube thumbnails to the size actually drawn. Coil caches by URL, so asking for a
+ * 1,200px image in a 52dp row wastes bandwidth and delays the rest of the list.
+ */
+fun String.thumbnailFor(px: Int): String {
+    if (isBlank()) return this
+    return when {
+        contains("i.ytimg.com/vi/") -> {
+            val variant = if (px >= 480) "hqdefault" else "mqdefault"
+            replace(Regex("/(maxres|sd|hq|mq|hq1|hq2|hq3)default\\.jpg"), "/$variant.jpg")
+        }
+        contains("googleusercontent.com") || contains("ggpht.com") -> {
+            val sized = replace(Regex("=w\\d+-h\\d+"), "=w$px-h$px")
+            if (sized != this) sized else sized.replace(Regex("=s\\d+"), "=s$px")
+        }
+        else -> this
+    }
+}
+
+/**
  * The URI is only a placeholder ("watch?v=ID"): PlaybackService swaps it for the real, short-lived
  * audio stream URL at the moment ExoPlayer needs it, so queued songs never hold an expired link.
  */

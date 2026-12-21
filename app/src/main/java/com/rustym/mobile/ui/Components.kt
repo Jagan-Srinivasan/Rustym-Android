@@ -35,9 +35,10 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import coil.compose.AsyncImage
 import com.rustym.mobile.data.Track
+import com.rustym.mobile.data.thumbnailFor
 
 @Composable
-fun Art(url: String, size: Dp, modifier: Modifier = Modifier, corner: Dp = 8.dp) {
+fun Art(url: String, size: Dp, modifier: Modifier = Modifier, corner: Dp = 8.dp, thumbPx: Int = 240) {
     Box(
         modifier
             .size(size)
@@ -46,7 +47,7 @@ fun Art(url: String, size: Dp, modifier: Modifier = Modifier, corner: Dp = 8.dp)
         contentAlignment = Alignment.Center,
     ) {
         if (url.isEmpty()) Icon(Icons.Filled.MusicNote, null, tint = Dim)
-        else AsyncImage(model = url, contentDescription = null, contentScale = ContentScale.Crop, modifier = Modifier.size(size))
+        else AsyncImage(model = url.thumbnailFor(thumbPx), contentDescription = null, contentScale = ContentScale.Crop, modifier = Modifier.size(size))
     }
 }
 

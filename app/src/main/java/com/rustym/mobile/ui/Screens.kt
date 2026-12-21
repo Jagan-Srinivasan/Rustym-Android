@@ -1472,12 +1472,6 @@ fun NowPlayingScreen(vm: PlayerVM, onClose: () -> Unit) {
                 )
             }
         }
-        // Limusic-style explicit radio start; autoplay itself can be toggled in Settings.
-        if (t != null && !t.isLocal) {
-            TextButton(onClick = { vm.startRadio(t) }) {
-                Text(if (vm.radioSource != null) "Restart ${t.title} radio" else "Start ${t.title} radio", color = Accent)
-            }
-        }
         Spacer(Modifier.size(32.dp))
         if (showOutput) OutputDevicesDialog(vm) { showOutput = false }
         if (showFx) SoundFxDialog { showFx = false }

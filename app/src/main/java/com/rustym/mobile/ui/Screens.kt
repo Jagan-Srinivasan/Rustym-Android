@@ -180,8 +180,10 @@ fun HomeScreen(vm: PlayerVM, onLogin: () -> Unit) {
         if (vm.account != null) {
             val res = withContext(Dispatchers.IO) { runCatching { Ytm.home() }.getOrNull() }
             if (res == null) failed = true else {
-                shelves = res
-                picks = res.firstOrNull()?.tracks
+                // Keep the "Quick picks" shelf out of the shelf list so the same songs are not shown twice.
+                val quick = res.firstOrNull { it.title.contains("Quick", ignoreCase = true) } ?: res.firstOrNull()
+                picks = quick?.tracks
+                shelves = res.filter { it !== quick }
             }
         } else {
             picks = withContext(Dispatchers.IO) { runCatching { Yt.search(HomeMoods[mood] ?: "top hits this week") }.getOrNull() }

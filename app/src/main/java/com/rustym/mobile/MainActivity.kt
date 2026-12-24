@@ -70,6 +70,7 @@ import com.rustym.mobile.ui.SignInNoticeDialog
 import com.rustym.mobile.ui.SettingsScreen
 import com.rustym.mobile.ui.Surface2
 import com.rustym.mobile.ui.Dim
+import com.rustym.mobile.ui.AutoUpdateProgressDialog
 import com.rustym.mobile.ui.UpdateAvailableDialog
 import com.rustym.mobile.ui.WhatsNewDialog
 import com.rustym.mobile.AutoUpdater
@@ -121,6 +122,7 @@ private fun RustymRoot(vm: PlayerVM = viewModel()) {
 
     // ---- app update: auto-check at startup + "What's new" after an update ----
     var updateRelease by remember { mutableStateOf<Updater.Release?>(null) }
+    var autoUpdateRelease by remember { mutableStateOf<Updater.Release?>(null) }
     var whatsNew by remember { mutableStateOf<Pair<String, Updater.Release?>?>(null) }
     LaunchedEffect(Unit) {
         val info = runCatching { context.packageManager.getPackageInfo(context.packageName, 0) }.getOrNull() ?: return@LaunchedEffect
@@ -144,9 +146,14 @@ private fun RustymRoot(vm: PlayerVM = viewModel()) {
         }
         releases.firstOrNull()?.let { latest ->
             if (Updater.isNewer(latest.tag, verName)) {
-                updateRelease = latest
-                // Auto-update mode: fetch and stage the install quietly in the background.
-                if (AutoUpdater.enabled && !AutoUpdater.busy) AutoUpdater.run(context)
+                if (AutoUpdater.enabled) {
+                    // Auto-update mode: show the live update progress dialog instead of the
+                    // "Update available" prompt, and download/stage the install now.
+                    autoUpdateRelease = latest
+                    if (!AutoUpdater.busy) AutoUpdater.run(context)
+                } else {
+                    updateRelease = latest
+                }
             }
         }
     }
@@ -208,6 +215,16 @@ private fun RustymRoot(vm: PlayerVM = viewModel()) {
                     runCatching { context.startActivity(Intent(Intent.ACTION_VIEW, android.net.Uri.parse(release.url.ifBlank { "https://github.com/Jagan-Srinivasan/Rustym-Android/releases/latest" }))) }
                 },
                 onDismiss = { updateRelease = null },
+            )
+        }
+        autoUpdateRelease?.let { release ->
+            AutoUpdateProgressDialog(
+                release = release,
+                onOpen = {
+                    autoUpdateRelease = null
+                    runCatching { context.startActivity(Intent(Intent.ACTION_VIEW, android.net.Uri.parse(release.url.ifBlank { "https://github.com/Jagan-Srinivasan/Rustym-Android/releases/latest" }))) }
+                },
+                onDismiss = { autoUpdateRelease = null },
             )
         }
         if (showSignInNotice) {

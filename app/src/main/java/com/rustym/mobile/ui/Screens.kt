@@ -1718,6 +1718,44 @@ fun UpdateAvailableDialog(release: Updater.Release, onOpen: () -> Unit, onDismis
     )
 }
 
+/** Shown at startup when auto-update is on: live progress of the automatic update. */
+@Composable
+fun AutoUpdateProgressDialog(release: Updater.Release, onOpen: () -> Unit, onDismiss: () -> Unit) {
+    val ver = release.tag.removePrefix("v")
+    val pct = AutoUpdater.progress
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text(if (AutoUpdater.busy) "Updating Rustym to $ver" else "Rustym $ver update") },
+        text = {
+            Column {
+                Text(AutoUpdater.status ?: "Starting update…", color = Dim)
+                if (AutoUpdater.busy) {
+                    Spacer(Modifier.height(14.dp))
+                    if (pct != null) {
+                        LinearProgressIndicator(
+                            progress = { pct / 100f },
+                            modifier = Modifier.fillMaxWidth(),
+                            color = Accent,
+                        )
+                    } else {
+                        LinearProgressIndicator(Modifier.fillMaxWidth(), color = Accent)
+                    }
+                } else if (release.notes.isNotBlank()) {
+                    Spacer(Modifier.height(10.dp))
+                    Text("What's new in Rustym $ver:", style = MaterialTheme.typography.titleSmall)
+                    Text(plainReleaseNotes(release.notes).take(400), color = Dim, style = MaterialTheme.typography.bodySmall)
+                }
+            }
+        },
+        confirmButton = {
+            if (!AutoUpdater.busy) TextButton(onClick = onOpen) { Text("Open release page", color = Accent) }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) { Text(if (AutoUpdater.busy) "Hide" else "Close", color = Dim) }
+        },
+    )
+}
+
 private val WhatsNewFallback = """
     • Faster songs: Rustym now uses YouTube Music's own API like the Limusic app
     • Saves the visitor id, so YouTube no longer asks for a sign-in check

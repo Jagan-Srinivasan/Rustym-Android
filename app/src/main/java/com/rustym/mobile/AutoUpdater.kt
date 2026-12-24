@@ -33,6 +33,8 @@ object AutoUpdater {
         private set
     var status by mutableStateOf<String?>(null)
         private set
+    var progress by mutableStateOf<Int?>(null)
+        private set
 
     fun init(context: Context) {
         enabled = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).getBoolean(KEY, false)
@@ -41,7 +43,7 @@ object AutoUpdater {
     fun setEnabled(context: Context, value: Boolean) {
         enabled = value
         context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit().putBoolean(KEY, value).apply()
-        if (!value) status = null
+        if (!value) { status = null; progress = null }
     }
 
     /**
@@ -51,6 +53,7 @@ object AutoUpdater {
     suspend fun run(context: Context): String {
         if (busy) return "An update is already in progress…"
         busy = true
+        progress = null
         try {
             val versionName = context.packageManager.getPackageInfo(context.packageName, 0).versionName.orEmpty()
             status = "Checking for updates…"
@@ -69,8 +72,10 @@ object AutoUpdater {
 
             status = "Downloading Rustym ${latest.tag.removePrefix("v")}…"
             val apk = downloadApk(context, latest.apkUrl) { pct ->
+                progress = pct
                 if (pct != null) status = "Downloading… $pct%"
             } ?: return "Download failed - check your connection.".also { status = it }
+            progress = null
 
             status = "Ready to install - confirm in the dialog…"
             val staged = withContext(Dispatchers.IO) { runCatching { stageInstall(context, apk) } }
@@ -81,6 +86,7 @@ object AutoUpdater {
             }
             return "Rustym ${latest.tag.removePrefix("v")} is ready - tap Install in the dialog."
         } finally {
+            progress = null
             busy = false
         }
     }

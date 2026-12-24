@@ -1130,7 +1130,7 @@ fun MiniPlayer(vm: PlayerVM, onOpen: () -> Unit) {
                 Text(t.artist, maxLines = 1, overflow = TextOverflow.Ellipsis, color = Dim, style = MaterialTheme.typography.bodySmall)
             }
             IconButton(onClick = vm::togglePlay) {
-                if (!vm.isLoading) Icon(if (vm.isPlaying) Icons.Filled.Pause else Icons.Filled.PlayArrow, if (vm.isPlaying) "Pause" else "Play")
+                Icon(if (vm.isPlaying) Icons.Filled.Pause else Icons.Filled.PlayArrow, if (vm.isPlaying) "Pause" else "Play")
             }
             IconButton(onClick = vm::next) { Icon(Icons.Filled.SkipNext, "Next") }
         }
@@ -1455,7 +1455,7 @@ fun NowPlayingScreen(vm: PlayerVM, onClose: () -> Unit) {
                 Icon(Icons.Filled.SkipPrevious, "Previous", Modifier.size(32.dp))
             }
             FilledIconButton(onClick = vm::togglePlay, modifier = Modifier.size(116.dp, 64.dp), shape = RoundedCornerShape(50)) {
-                if (!vm.isLoading) Icon(if (vm.isPlaying) Icons.Filled.Pause else Icons.Filled.PlayArrow, if (vm.isPlaying) "Pause" else "Play", Modifier.size(36.dp))
+                Icon(if (vm.isPlaying) Icons.Filled.Pause else Icons.Filled.PlayArrow, if (vm.isPlaying) "Pause" else "Play", Modifier.size(36.dp))
             }
             FilledIconButton(onClick = vm::next, modifier = Modifier.size(72.dp, 56.dp), shape = RoundedCornerShape(50)) {
                 Icon(Icons.Filled.SkipNext, "Next", Modifier.size(32.dp))

@@ -26,6 +26,6 @@ class RustymApp : Application() {
                 },
             )
         }
-        thread(name = "yt-init") { Yt.init(applicationContext) }
+        thread(name = "yt-init") { Yt.init(applicationContext); Yt.warmUp() }
     }
 }

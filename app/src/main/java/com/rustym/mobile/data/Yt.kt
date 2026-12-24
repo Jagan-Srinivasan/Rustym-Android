@@ -290,7 +290,60 @@ object Yt {
         deviceModel = "RealityDevice17,1",
     )
 
-    private fun innerTubePlayer(client: ItClient, videoId: String): JSONObject {
+    // ---- visitor id ----
+    // The player refuses anonymous requests that carry no visitor id with a bot check.
+    // Fetch one id once (signed out), save it, and reuse it, like Limusic does.
+
+    private const val VISITOR_KEY = "visitor"
+    private val visitorRegex = Regex("^Cg[stuv][A-Za-z0-9_-]{15,}")
+    @Volatile private var visitor: String? = null
+
+    private fun collectStrings(n: Any?, out: MutableList<String>) {
+        when (n) {
+            is String -> out.add(n)
+            is JSONArray -> for (i in 0 until n.length()) collectStrings(n.opt(i), out)
+            is JSONObject -> n.keys().forEach { collectStrings(n.opt(it), out) }
+        }
+    }
+
+    private fun visitorId(): String? {
+        visitor?.let { return it }
+        synchronized(this) {
+            visitor?.let { return it }
+            val saved = prefs?.getString(VISITOR_KEY, null)
+            if (!saved.isNullOrEmpty()) {
+                visitor = saved
+                return saved
+            }
+            val fetched = runCatching {
+                val req = okhttp3.Request.Builder()
+                    .url("https://music.youtube.com/sw.js_data")
+                    .header("User-Agent", visionOs.userAgent)
+                    .build()
+                http.newCall(req).execute().use { resp ->
+                    if (!resp.isSuccessful) return@use null
+                    val text = resp.body?.string().orEmpty()
+                    val cut = text.indexOf(")]}'")
+                    val src = (if (cut >= 0) text.substring(cut + 4) else text).trim()
+                    val out = ArrayList<String>()
+                    collectStrings(JSONArray(src), out)
+                    out.firstOrNull { visitorRegex.containsMatchIn(it) }
+                }
+            }.getOrNull()
+            if (!fetched.isNullOrEmpty()) {
+                visitor = fetched
+                prefs?.edit()?.putString(VISITOR_KEY, fetched)?.apply()
+            }
+            return fetched
+        }
+    }
+
+    /** Fetch the visitor id in the background so the first song does not wait for it. */
+    fun warmUp() {
+        runCatching { visitorId() }
+    }
+
+    private fun innerTubePlayer(client: ItClient, videoId: String, visitor: String?): JSONObject {
         val gl = Locale.getDefault().country.ifEmpty { "US" }
         val clientJson = JSONObject()
             .put("clientName", client.name)
@@ -302,6 +355,7 @@ object Yt {
             .put("osVersion", client.osVersion)
         client.deviceMake?.let { clientJson.put("deviceMake", it) }
         client.deviceModel?.let { clientJson.put("deviceModel", it) }
+        if (!visitor.isNullOrEmpty()) clientJson.put("visitorData", visitor)
         val body = JSONObject()
             .put("context", JSONObject().put("client", clientJson))
             .put("videoId", videoId)
@@ -317,6 +371,7 @@ object Yt {
             .header("X-YouTube-Client-Version", client.version)
             .header("X-Origin", "https://music.youtube.com")
             .header("Origin", "https://music.youtube.com")
+        if (!visitor.isNullOrEmpty()) rb.header("X-Goog-Visitor-Id", visitor)
         return http.newCall(rb.build()).execute().use { resp ->
             if (!resp.isSuccessful) throw IOException("YouTube Music player replied HTTP ${resp.code}")
             val text = resp.body?.string().orEmpty()
@@ -342,19 +397,24 @@ object Yt {
         )
     }
 
+    private fun audioFromPlayer(resp: JSONObject): Pair<String, Long>? {
+        val sd = resp.optJSONObject("streamingData") ?: return null
+        val best = pickAudioFormat(sd) ?: return null
+        val url = best.optString("url").takeIf { it.isNotEmpty() } ?: return null
+        val ttlSec = sd.optLong("expiresInSeconds", 0L).takeIf { it > 0L } ?: (6L * 3600L)
+        // Refresh a little before YouTube's own expiry.
+        val exp = System.currentTimeMillis() + (ttlSec - 60L).coerceAtLeast(60L) * 1000L
+        return url to exp
+    }
+
     /** Direct InnerTube resolve: VISIONOS gives ready-to-play URLs with no cipher and no PoToken. */
     private fun innerTubeAudio(videoId: String): Pair<String, Long>? {
+        val vd = visitorId()
         for (client in listOf(visionOs, visionOs102)) {
-            val resp = runCatching { innerTubePlayer(client, videoId) }.getOrNull() ?: continue
+            val resp = runCatching { innerTubePlayer(client, videoId, vd) }.getOrNull() ?: continue
             val status = resp.optJSONObject("playabilityStatus")?.optString("status").orEmpty()
             if (status != "OK") continue
-            val sd = resp.optJSONObject("streamingData") ?: continue
-            val best = pickAudioFormat(sd) ?: continue
-            val url = best.optString("url").takeIf { it.isNotEmpty() } ?: continue
-            val ttlSec = sd.optLong("expiresInSeconds", 0L).takeIf { it > 0L } ?: (6L * 3600L)
-            // Refresh a little before YouTube's own expiry.
-            val exp = System.currentTimeMillis() + (ttlSec - 60L).coerceAtLeast(60L) * 1000L
-            return url to exp
+            audioFromPlayer(resp)?.let { return it }
         }
         return null
     }

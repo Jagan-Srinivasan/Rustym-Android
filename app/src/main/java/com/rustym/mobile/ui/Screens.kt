@@ -1719,11 +1719,13 @@ fun UpdateAvailableDialog(release: Updater.Release, onOpen: () -> Unit, onDismis
 }
 
 private val WhatsNewFallback = """
-    • Swipe the Now Playing card left or right to change songs
-    • Swipe up or down on the album art to change the volume
-    • Lyrics can now be turned off in Settings
-    • A cleaner Settings page
-    • Rustym checks for updates automatically at startup
+    • Faster songs: Rustym now uses YouTube Music's own API like the Limusic app
+    • Saves the visitor id, so YouTube no longer asks for a sign-in check
+    • Caches audio links on the phone and pre-loads the next song
+    • Album artwork keeps its old size and place
+    • Play/pause button stays steady while you swipe songs
+    • Sleep timer, history and play counts work with the app closed
+    • Crash logs stay in the private app folder and login cookies are encrypted
 """.trimIndent()
 
 /** Turns GitHub release markdown into readable dialog text. */

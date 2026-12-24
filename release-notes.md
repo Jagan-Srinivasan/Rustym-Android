@@ -1,36 +1,55 @@
-# Rustym v1.0.9 🎵
+# Rustym v1.1.0 🎵
 
-**Home recommendations now refresh like they should.** Pull-to-refresh (or changing a mood) brings genuinely fresh picks instead of repeating the same results, with richer discovery shelves inspired by how YouTube Music surfaces music.
+**Songs now start faster.** Rustym now asks YouTube Music for songs the same way the Limusic app does. It also asks for the next song while the current one plays. The player screen is steady again: the artwork keeps its old size and place, and the play/pause button no longer flips while you swipe.
 
 ---
 
 ## ✨ What's new
 
-### 🏠 Fresh home recommendations (main fix)
-- **Real refresh variety:** home refresh and mood changes now pick randomized mood/trending queries and mix multiple search sources, so you get new tracks and shelves instead of the same fixed search results every time.
-- **Richer unsigned discovery:** Quick Picks are blended from multiple varied mood searches (fetched in parallel), then shuffled/deduped for a fresher mix.
-- **More discovery shelves:** adds "Fresh for you", "Discover something new" / mood-specific picks, "More like &lt;artist&gt;" (from your listening history), "Because you played…" radio shelves, playlist-mix shelves, and varied trending results.
-- **Smoother refresh behavior:** pull-to-refresh keeps your current home content visible while loading; if a refresh fails, the existing picks stay and Rustym shows a message instead of wiping the page.
-- **Signed-in home:** when signed in, the Home tab still uses YouTube Music home shelves, but refresh reshuffles picks/shelves and adds varied discovery/trending so it feels less static.
+### ⚡ Faster music (main change)
+- **New song fetch path:** search, related songs, playlists and audio links now come from YouTube Music's own JSON API, like the Limusic app. The old NewPipe method stays as a fallback.
+- **Visitor id is saved:** YouTube sometimes refused the fast request with "Sign in to confirm you're not a bot". Rustym now gets a visitor id once and sends it with every player request. This removes the extra retries and the slow fallback.
+- **Stream links are cached on the phone:** a song's audio link is kept until YouTube's own expiry time, so replaying a song starts at once.
+- **Next song is pre-loaded:** when a song starts playing, Rustym looks up the audio link for the next song in the queue.
+- **Shared network connection:** the YouTube Music library and the player use one HTTP connection with Brotli compression. Idle connections are dropped when the network changes.
+- **No double work:** two requests for the same song wait for one result instead of both going to the network.
 
-### 📻 Discovery, queue & home (since v1.0.6)
-- **YouTube Music home shelves and radio recommendations** for a more YT-Music-like home feed.
-- **Smarter discovery/queue/autoplay** (Limusic-inspired): better related-song discovery, improved queue handling, and autoplay continuation.
-- **Home loads once per app open** (no repeated reloads when switching tabs), with pull-to-refresh when you want new picks.
-- **Duplicate filtering:** avoids repeated tracks across Quick Picks and home shelves.
+### 🎨 Player screen fixes
+- **Album artwork keeps its old size and old position.** It no longer shrinks while a song loads or while you swipe.
+- **Play/pause button is steady:** after a song is loaded, the button no longer turns to Play for a moment while the next song buffers during a swipe or skip.
+- **No "Loading…" text** over or below the artwork.
+- **Accent colour selector removed from Settings.** Material You and cover-art tint still set the colours.
 
-### 🔎 Search & playback
-- **Improved search results** and **parallel track prefetching** for smoother playback/startup.
+### 🎧 Playback fixes (since v1.0.9)
+- **Sleep timer keeps working** when you close or swipe away the app. The timer now runs inside the playback service and its state is restored when the service restarts.
+- **History, play counts and listening time** are saved by the playback service, so they keep counting with the app closed.
+- **Autoplay and radio** extend the queue more reliably, including playlist radio for imported playlists.
+- **Slow-network retries:** a song is retried up to 4 times before it is skipped. Cached songs are used first.
+- **Crossfade fixes:** the fade level returns to the right volume, and a manual volume change during a fade becomes the new level.
+- **Home widget** repaints with the last known song and state.
 
-### 🎨 UI polish
-- **Smaller, square home cards** in a music-app-style layout.
-- **Dynamic theme accents/icons stay readable**, with fallback handling when artwork colors are too dark.
-- **Updated app icon**.
-- **Now Playing layout tweak:** utility row moved slightly down; the Start Radio button was removed from Now Playing.
+### 🔎 Search, library and local music
+- **Search is safer:** an old search is cancelled when you type a new query, and the last search comes back after you rotate the phone.
+- **Recent searches** are stored safely for any text.
+- **Delete playlist** and **sign out** now ask for confirmation first.
+- **Local music:** all songs on the phone are listed, also short tracks under 30 seconds.
+- **Local permission** is checked again when you return from Android settings.
+- **Spotify import:** Spotify playlists are imported in limited batches, and all 10 to 3600 songs in a playlist can be imported.
+- **Home:** the newest imported playlists show up on Home.
 
-### 🛠️ Fixes / performance
-- Faster home/liked thumbnail loading.
-- Release/build fixes (compile errors, JVM signature clash, missing/duplicate imports).
+### 🎛️ Sound and lyrics
+- **Equalizer hint:** when no song is playing, Settings says "Play a song to load the equalizer bands" instead of showing empty bands.
+- **Bass boost** is checked before it is turned on, so unsupported phones do not crash.
+- **Lyrics:** a "no lyrics" result is saved only when every lyrics source was reachable. A temporary network error no longer blocks lyrics for that song. The lyrics card now shows only real saved lyrics.
+- **Different songs played** is now counted as unique songs.
+
+### 🔒 Privacy and updates
+- **Crash logs stay private:** crash files are saved only in the app's private folder. Rustym no longer writes them to the public Downloads folder.
+- **Login cookies are encrypted** with the Android Keystore. If the Keystore is broken, login still works.
+- **Auto-update install:** the install result listener is registered before the install starts, so it can no longer miss the result. The update APK is stored in the app cache folder.
+- **Login check** retries only when the cookies change.
+- **Rotation:** the main activity no longer restarts on small configuration changes.
+- **Build fixes:** release compile errors in the playback cache and lyrics stats were fixed.
 
 ---
 
@@ -40,4 +59,4 @@
 
 ---
 
-**Full changelog:** https://github.com/Jagan-Srinivasan/Rustym-Android/compare/v1.0.6...v1.0.9
+**Full changelog:** https://github.com/Jagan-Srinivasan/Rustym-Android/compare/v1.0.9...v1.1.0

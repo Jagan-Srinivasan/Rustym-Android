@@ -84,7 +84,7 @@ object AudioCache {
 
     /** True when at least one byte of [key] is on disk. (Media3 isCached needs the full length.) */
     private fun hasCachedData(c: Cache, key: String): Boolean =
-        runCatching { c.getCachedLength(key, 0, C.LENGTH_UNSET) > 0L }.getOrDefault(false)
+        runCatching { c.getCachedLength(key, 0L, C.LENGTH_UNSET.toLong()) > 0L }.getOrDefault(false)
 
     fun prefetch(track: Track) {
         val c = cache ?: return

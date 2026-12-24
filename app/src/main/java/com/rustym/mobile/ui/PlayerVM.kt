@@ -643,8 +643,7 @@ class PlayerVM(app: Application) : AndroidViewModel(app) {
     fun lyricsStats(): Pair<Int, Long> {
         // "No lyrics" markers are not saved lyrics, so leave them out of the count and size.
         val cached = lyricsPrefs.all.filterValues { value ->
-            val text = value as? String
-            !text.isNullOrBlank() && text != noLyricsMarker
+            (value as? String)?.let { text -> text.isNotBlank() && text != noLyricsMarker } ?: false
         }
         val bytes = cached.entries.sumOf { (it.key.toByteArray().size + ((it.value as? String)?.toByteArray()?.size ?: 0)).toLong() }
         return cached.size to bytes
@@ -1237,7 +1236,7 @@ class PlayerVM(app: Application) : AndroidViewModel(app) {
                                         }
                                         val artist = c.artist.lowercase()
                                         if (artist.isNotBlank() && wantedArtists.any { a -> artist.contains(a) || a.contains(artist) }) s += 50
-                                        if (wantedSec in 10..3600 && c.durationSec in 10..3600) {
+                                        if (wantedSec in 10L..3600L && c.durationSec in 10L..3600L) {
                                             val diff = kotlin.math.abs(c.durationSec - wantedSec)
                                             s += when {
                                                 diff <= 3 -> 60

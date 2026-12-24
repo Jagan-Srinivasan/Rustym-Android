@@ -24,10 +24,8 @@ data class PlaylistCard(val browseId: String, val title: String, val sub: String
 object Ytm {
     private const val ORIGIN = "https://music.youtube.com"
 
-    private val http = OkHttpClient.Builder()
-        .connectTimeout(20, TimeUnit.SECONDS)
-        .readTimeout(30, TimeUnit.SECONDS)
-        .build()
+    // Shared with Yt: one connection pool (HTTP/2, gzip, brotli) for all YouTube calls.
+    private val http get() = Yt.http
 
     private fun clientVersion(): String {
         val d = LocalDate.now(ZoneOffset.UTC).minusDays(1)
@@ -264,6 +262,64 @@ object Ytm {
         if (q.isEmpty()) return emptyList()
         val resp = call("search", JSONObject().put("query", q))
         return tracksIn(resp).distinctBy { it.id }
+    }
+
+    private const val SONG_FILTER_PARAMS = "EgWKAQIIAWoKEAkQBRAKEAMQBA=="
+    private const val PLAYLIST_FILTER_PARAMS = "EgeKAQQoADgBagwQDhAKEAMQBRAJEAQ="
+
+    /** Songs-only search through InnerTube (same filter YouTube Music's Songs tab uses). */
+    @Throws(IOException::class)
+    fun searchSongs(query: String): List<Track> {
+        val q = query.trim()
+        if (q.isEmpty()) return emptyList()
+        val resp = call("search", JSONObject().put("query", q).put("params", SONG_FILTER_PARAMS))
+        return tracksIn(resp).distinctBy { it.id }
+    }
+
+    /** Public playlist cards from an InnerTube playlist search, without NewPipe's page parse. */
+    fun searchPlaylists(query: String, limit: Int = 6): List<PlaylistHint> {
+        val q = query.trim()
+        if (q.isEmpty()) return emptyList()
+        val resp = call("search", JSONObject().put("query", q).put("params", PLAYLIST_FILTER_PARAMS))
+        val out = ArrayList<PlaylistHint>()
+        fun addCard(r: JSONObject) {
+            val b = navBrowse(r) ?: return
+            if (!b.startsWith("VL")) return
+            val title = colRuns(r, 0).joinToString("") { it.optString("text") }
+                .ifEmpty { runsText(r.optJSONObject("title")) }
+            if (title.isEmpty()) return
+            val url = "https://www.youtube.com/playlist?list=${b.removePrefix("VL")}"
+            if (out.none { it.url == url }) out += PlaylistHint(url, title, thumbOf(r))
+        }
+        for (key in listOf("musicResponsiveListItemRenderer", "musicTwoRowItemRenderer")) {
+            for (any in findAll(resp, key)) (any as? JSONObject)?.let(::addCard)
+        }
+        return out.take(limit)
+    }
+
+    /** Tracks of a public playlist through InnerTube browse, accepting a URL or a playlist id. */
+    fun publicPlaylistTracks(urlOrId: String, limit: Int = 30): List<Track> {
+        val raw = urlOrId.trim()
+        if (raw.isEmpty()) return emptyList()
+        val id = if (raw.startsWith("http")) {
+            Regex("[?&]list=([A-Za-z0-9_-]+)").find(raw)?.groupValues?.get(1) ?: return emptyList()
+        } else {
+            raw.removePrefix("VL")
+        }
+        if (id.isEmpty()) return emptyList()
+        val resp = call("browse", JSONObject().put("browseId", "VL$id"))
+        var tracks = tracksIn(resp)
+        var cur = resp
+        for (page in 0 until 4) {
+            if (tracks.size >= limit) break
+            val tok = nextToken(cur) ?: break
+            val more = continuation(tok)
+            val t = tracksIn(more)
+            if (t.isEmpty()) break
+            tracks = tracks + t
+            cur = more
+        }
+        return tracks.distinctBy { it.id }.take(limit)
     }
 
     /** Live search suggestions from YouTube Music (music/get_search_suggestions). */

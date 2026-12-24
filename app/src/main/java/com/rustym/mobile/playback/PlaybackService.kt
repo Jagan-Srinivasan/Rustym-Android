@@ -543,7 +543,13 @@ class PlaybackService : MediaSessionService() {
         val tracks = (start until minOf(player.mediaItemCount, start + 2)).mapNotNull {
             runCatching { player.getMediaItemAt(it).toTrack() }.getOrNull()
         }
-        tracks.forEach { track -> serviceScope.launch { AudioCache.prefetch(track) } }
+        tracks.forEach { track ->
+            if (!track.isLocal && track.id.isNotBlank()) {
+                // Resolve the stream URL first so the next song starts without waiting for YouTube.
+                serviceScope.launch { runCatching { Yt.audioUrl(track.id) } }
+            }
+            serviceScope.launch { AudioCache.prefetch(track) }
+        }
     }
 
     /** The sleep timer lives in the service, so it keeps working after the app is closed. */

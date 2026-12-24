@@ -70,6 +70,7 @@ dependencies {
     // YouTube / YouTube Music access (search + stream URLs) - no API key, no Google account needed
     implementation("com.github.teamnewpipe:NewPipeExtractor:v0.27.1")
     implementation("com.squareup.okhttp3:okhttp:4.12.0")
+    implementation("com.squareup.okhttp3:okhttp-brotli:4.12.0")
     implementation("androidx.security:security-crypto:1.1.0-alpha06") // encrypted storage for the Google session
 
     // Playback: ExoPlayer in a foreground MediaSession service (lock screen, notification, headset keys, Bluetooth)

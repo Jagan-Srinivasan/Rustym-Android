@@ -1757,13 +1757,13 @@ fun AutoUpdateProgressDialog(release: Updater.Release, onOpen: () -> Unit, onDis
 }
 
 private val WhatsNewFallback = """
-    • Crossfade removed: songs play straight through, with no fade settings
-    • Shuffle and repeat are now in the notification and lock-screen controls
-    • "Skip silence" switch skips silent parts in songs
-    • Auto-update is on by default, with a live progress dialog when you open the app
-    • On Android 12+, self-updates skip the system prompt and the Play Protect scan
-    • Tint from cover art is on by default
-    • Playback, history, play counts and the sleep timer keep working with the app closed
+    • Faster songs: Rustym now uses YouTube Music's own API like the Limusic app
+    • Saves the visitor id, so YouTube no longer asks for a sign-in check
+    • Caches audio links on the phone and pre-loads the next song
+    • Album artwork keeps its old size and place
+    • Play/pause button stays steady while you swipe songs
+    • Sleep timer, history and play counts work with the app closed
+    • Crash logs stay in the private app folder and login cookies are encrypted
 """.trimIndent()
 
 /** Turns GitHub release markdown into readable dialog text. */
@@ -2083,12 +2083,8 @@ fun SettingsScreen(vm: PlayerVM, onLogin: () -> Unit) {
                 Text("Playback speed", style = MaterialTheme.typography.titleMedium)
                 val speeds = listOf(0.75f, 1f, 1.25f, 1.5f, 1.75f, 2f)
                 SettingsChips(speeds.map { "${it}x" }, speeds.indexOfFirst { it == vm.playbackSpeed }.coerceAtLeast(0)) { i -> vm.updatePlaybackSpeed(speeds[i]) }
-                SettingsSwitchRow(
-                    "Skip silence",
-                    "Skip silent parts in songs",
-                    vm.skipSilence,
-                    vm::updateSkipSilence,
-                )
+                Text("Skip fade: ${vm.crossfadeSeconds}s", color = Dim, style = MaterialTheme.typography.bodySmall)
+                Slider(value = vm.crossfadeSeconds.toFloat(), onValueChange = { vm.setCrossfade(it.toInt()) }, onValueChangeFinished = { vm.saveCrossfade() }, valueRange = 0f..8f)
                 Text("Sleep timer", style = MaterialTheme.typography.titleMedium)
                 val sleep = listOf(0, 15, 30, 45, 60)
                 SettingsChips(sleep.map { if (it == 0) "Off" else "${it}m" }, sleep.indexOf(vm.sleepTimerMinutes).coerceAtLeast(0)) { i -> vm.setSleepTimer(sleep[i]) }

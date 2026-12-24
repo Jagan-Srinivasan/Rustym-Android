@@ -139,7 +139,9 @@ class PlayerVM(app: Application) : AndroidViewModel(app) {
         .callTimeout(15, TimeUnit.SECONDS)
         .build()
     private val noLyricsMarker = "__RUSTYM_NO_SYNCED_LYRICS__"
-    var skipSilence by mutableStateOf(false); private set
+    var crossfadeSeconds by mutableIntStateOf(0); private set
+    private var crossfadeJob: Job? = null
+    private var fadeBaseVolume: Float? = null
     private var sleepJob: Job? = null
     private val settings = app.getSharedPreferences("rustym_settings", android.content.Context.MODE_PRIVATE)
     private val lyricsPrefs = app.getSharedPreferences("rustym_lyrics", android.content.Context.MODE_PRIVATE)
@@ -239,7 +241,7 @@ class PlayerVM(app: Application) : AndroidViewModel(app) {
             loadHome()
         }
         playbackSpeed = settings.getFloat("playback_speed", 1f).coerceIn(0.75f, 2f)
-        skipSilence = settings.getBoolean("skip_silence", false)
+        crossfadeSeconds = settings.getInt("crossfade_seconds", 0)
         // Restore the sleep timer state; the playback service owns the real timer.
         sleepTimerMinutes = settings.getInt("sleep_minutes", 0)
         if (sleepTimerMinutes > 0) {
@@ -534,9 +536,41 @@ class PlayerVM(app: Application) : AndroidViewModel(app) {
         }
     }
 
+    /** Put the volume back to the level before a fade, if a fade was running. */
+    private fun restoreFadeVolume(c: MediaController) {
+        crossfadeJob?.cancel()
+        crossfadeJob = null
+        fadeBaseVolume?.let { c.volume = it; playerVolume = it }
+        fadeBaseVolume = null
+    }
+
     fun next() {
         val c = controller ?: return
-        c.seekToNextMediaItem()
+        if (crossfadeSeconds <= 0 || !c.isPlaying || !c.hasNextMediaItem()) {
+            restoreFadeVolume(c)
+            c.seekToNextMediaItem()
+            return
+        }
+        // A new fade cancels the old one and keeps the original level as its base.
+        val base = fadeBaseVolume ?: if (playerVolume >= 0f) playerVolume else c.volume
+        crossfadeJob?.cancel()
+        fadeBaseVolume = base
+        crossfadeJob = viewModelScope.launch {
+            val steps = 8
+            repeat(steps) { i ->
+                c.volume = base * (1f - (i + 1f) / steps)
+                delay((crossfadeSeconds * 1000L / (steps * 2)).coerceAtLeast(20L))
+            }
+            c.seekToNextMediaItem()
+            repeat(steps) { i ->
+                c.volume = base * ((i + 1f) / steps)
+                delay((crossfadeSeconds * 1000L / (steps * 2)).coerceAtLeast(20L))
+            }
+            c.volume = base
+            playerVolume = base
+            fadeBaseVolume = null
+            crossfadeJob = null
+        }
     }
 
     fun updatePlaybackSpeed(speed: Float) {
@@ -545,9 +579,13 @@ class PlayerVM(app: Application) : AndroidViewModel(app) {
         controller?.setPlaybackSpeed(playbackSpeed)
     }
 
-    fun updateSkipSilence(enabled: Boolean) {
-        skipSilence = enabled
-        settings.edit().putBoolean("skip_silence", enabled).apply()
+    /** Update the slider value while dragging; saved by [saveCrossfade] when the drag ends. */
+    fun setCrossfade(seconds: Int) {
+        crossfadeSeconds = seconds.coerceIn(0, 8)
+    }
+
+    fun saveCrossfade() {
+        settings.edit().putInt("crossfade_seconds", crossfadeSeconds).apply()
     }
 
     private fun sendSleepTimer(minutes: Int) {
@@ -843,24 +881,16 @@ class PlayerVM(app: Application) : AndroidViewModel(app) {
 
     // ---- volume via vertical swipe on the album art ----
 
-    /** -1f = never captured yet. The playback service applies the real volume. */
+    /** -1f = never captured yet (the crossfade routine also writes controller volume). */
     var playerVolume by mutableStateOf(-1f); private set
 
     /** Nudge the player volume by [delta] (0..1 span) and return the new volume. */
     fun nudgeVolume(delta: Float): Float {
         val c = controller ?: return 0f
-        val base = if (playerVolume >= 0f) playerVolume else c.volume
-        playerVolume = (base + delta).coerceIn(0f, 1f)
-        // The playback service sets the new volume level.
-        runCatching {
-            c.sendCustomCommand(
-                androidx.media3.session.SessionCommand(
-                    "com.rustym.mobile.action.SET_VOLUME",
-                    android.os.Bundle.EMPTY,
-                ),
-                android.os.Bundle().apply { putFloat("volume", playerVolume) },
-            )
-        }
+        // A manual change during a fade stops the fade and becomes the new base level.
+        if (fadeBaseVolume != null) restoreFadeVolume(c)
+        playerVolume = (c.volume + delta).coerceIn(0f, 1f)
+        c.volume = playerVolume
         return playerVolume
     }
 
@@ -1257,6 +1287,7 @@ class PlayerVM(app: Application) : AndroidViewModel(app) {
 
     override fun onCleared() {
         cleared = true
+        crossfadeJob?.cancel()
         libraryPrefs.unregisterOnSharedPreferenceChangeListener(libraryListener)
         statsPrefs.unregisterOnSharedPreferenceChangeListener(statsListener)
         controller?.removeListener(listener)

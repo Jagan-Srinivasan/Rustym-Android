@@ -37,7 +37,8 @@ object AutoUpdater {
         private set
 
     fun init(context: Context) {
-        enabled = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).getBoolean(KEY, false)
+        // On by default: new installs check, download and install updates in the background.
+        enabled = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).getBoolean(KEY, true)
     }
 
     fun setEnabled(context: Context, value: Boolean) {

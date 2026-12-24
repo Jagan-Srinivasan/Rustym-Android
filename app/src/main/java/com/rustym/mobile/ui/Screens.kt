@@ -1263,7 +1263,6 @@ fun NowPlayingScreen(vm: PlayerVM, onClose: () -> Unit) {
                     // The zero-volume pill stays until the user swipes back up.
                     if (volumePct != null && volumePct != 0) { delay(1600); volumePct = null }
                 }
-                Column(horizontalAlignment = Alignment.CenterHorizontally) {
                 Box(
                     Modifier
                         .pointerInput(vm) {
@@ -1317,12 +1316,6 @@ fun NowPlayingScreen(vm: PlayerVM, onClose: () -> Unit) {
                             }
                         }
                     }
-                }
-                Box(Modifier.height(22.dp), contentAlignment = Alignment.Center) {
-                    if (vm.isLoading) {
-                        Text("Loading…", color = Dim, style = MaterialTheme.typography.bodySmall)
-                    }
-                }
                 }
             }
             var editLyrics by remember(t.id) { mutableStateOf(false) }

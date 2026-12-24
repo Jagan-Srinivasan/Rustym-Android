@@ -296,7 +296,8 @@ class PlayerVM(app: Application) : AndroidViewModel(app) {
 
     private fun refresh(rebuildQueue: Boolean) {
         val c = controller ?: return
-        isPlaying = c.isPlaying
+        // Keep the pause icon while the next song loads during a swipe or skip.
+        isPlaying = c.isPlaying || (c.playWhenReady && c.playbackState == Player.STATE_BUFFERING)
         isLoading = c.playbackState == Player.STATE_BUFFERING
         shuffle = c.shuffleModeEnabled
         repeatMode = c.repeatMode

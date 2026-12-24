@@ -2,6 +2,7 @@ package com.rustym.mobile.ui
 
 import android.content.Intent
 import android.net.Uri
+import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
 import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.animateFloat
@@ -78,7 +79,6 @@ import androidx.compose.material.icons.filled.Repeat
 import androidx.compose.material.icons.filled.RepeatOne
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Shuffle
-import androidx.compose.material.icons.filled.Shuffle
 import androidx.compose.material.icons.filled.Smartphone
 import androidx.compose.material.icons.filled.Speaker
 import androidx.compose.material.icons.filled.SkipNext
@@ -90,7 +90,6 @@ import androidx.compose.material.icons.filled.SwipeUp
 import androidx.compose.material.icons.filled.VolumeDown
 import androidx.compose.material.icons.filled.VolumeOff
 import androidx.compose.material.icons.filled.VolumeUp
-import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.Favorite
 import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.FavoriteBorder
@@ -125,12 +124,15 @@ import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -140,6 +142,9 @@ import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.media3.common.Player
 import com.rustym.mobile.AutoUpdater
 import com.rustym.mobile.Updater
@@ -150,6 +155,7 @@ import com.rustym.mobile.data.Yt
 import com.rustym.mobile.data.Ytm
 import com.rustym.mobile.data.thumbnailFor
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -158,7 +164,7 @@ import kotlin.math.sin
 // ---------------------------------------------------------------- Home
 
 @Composable
-fun HomeScreen(vm: PlayerVM, onLogin: () -> Unit) {
+fun HomeScreen(vm: PlayerVM, onLogin: () -> Unit, onOpenSettings: () -> Unit = {}) {
     var showLiked by remember { mutableStateOf(false) }
     // Home data lives in the ViewModel: switching tabs reuses it, and only a fresh app open or a
     // pull-to-refresh starts a new load.
@@ -195,7 +201,7 @@ fun HomeScreen(vm: PlayerVM, onLogin: () -> Unit) {
                         color = Dim,
                     )
                 }
-                AccountButton(vm, onLogin)
+                AccountButton(vm, onLogin, onOpenSettings)
             }
         }
         // ---- mood filter chips
@@ -226,7 +232,8 @@ fun HomeScreen(vm: PlayerVM, onLogin: () -> Unit) {
                     if (tr.isNullOrEmpty()) Box(Modifier.weight(1f))
                     else HomePlaylistTile("Trending", tr, Modifier.weight(1f), subtitle = "What's hot now") { vm.play(tr, 0) }
                 }
-                playlists.drop(0).chunked(2).forEach { row ->
+                // Show the newest imported playlists on Home; the Library holds the full list.
+                playlists.take(4).chunked(2).forEach { row ->
                     Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                         row.forEach { (name, tracks) ->
                             HomePlaylistTile(name, tracks, Modifier.weight(1f)) { vm.play(tracks, 0) }
@@ -241,7 +248,7 @@ fun HomeScreen(vm: PlayerVM, onLogin: () -> Unit) {
             Row(Modifier.fillMaxWidth().padding(start = 16.dp, end = 8.dp), verticalAlignment = Alignment.CenterVertically) {
                 Text("Quick picks", style = MaterialTheme.typography.titleLarge, modifier = Modifier.weight(1f))
                 val p = picks
-                if (p != null && p.isNotEmpty()) TextButton(onClick = { vm.play(p.shuffled(), 0) }) { Text("Play all", color = tint) }
+                if (p != null && p.isNotEmpty()) TextButton(onClick = { vm.play(p.take(12).shuffled(), 0) }) { Text("Play all", color = tint) }
             }
         }
         item {
@@ -411,6 +418,8 @@ private fun HomePlaylistTile(name: String, tracks: List<Track>, modifier: Modifi
 @Composable
 private fun LikedSongsOverlay(vm: PlayerVM, onClose: () -> Unit) {
     val liked = vm.favorites
+    // System Back closes the overlay instead of leaving the app.
+    BackHandler(onBack = onClose)
     Box(Modifier.fillMaxSize().background(Bg)) {
         Column(Modifier.fillMaxSize()) {
             Row(Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -446,12 +455,24 @@ private val ExploreMoods = listOf(
 fun SearchScreen(vm: PlayerVM) {
     val context = LocalContext.current
     val prefs = remember { context.getSharedPreferences("rustym_settings", android.content.Context.MODE_PRIVATE) }
-    var query by remember { mutableStateOf("") }
+    var query by rememberSaveable { mutableStateOf("") }
     var results by remember { mutableStateOf<List<Track>?>(null) }
     var loading by remember { mutableStateOf(false) }
     var error by remember { mutableStateOf<String?>(null) }
     var suggestions by remember { mutableStateOf<List<String>>(emptyList()) }
-    var recent by remember { mutableStateOf(prefs.getString("recent_searches", "")!!.split("|").filter { it.isNotBlank() }) }
+    var searchJob by remember { mutableStateOf<Job?>(null) }
+    // Recent searches are stored as JSON, so any text (including "|") is safe.
+    var recent by remember {
+        mutableStateOf(
+            runCatching {
+                val raw = prefs.getString("recent_searches", "") ?: ""
+                if (raw.trimStart().startsWith("[")) {
+                    val arr = org.json.JSONArray(raw)
+                    (0 until arr.length()).mapNotNull { i -> arr.optString(i).takeIf { it.isNotBlank() } }
+                } else raw.split("|").filter { it.isNotBlank() }
+            }.getOrDefault(emptyList())
+        )
+    }
     var trending by remember { mutableStateOf<List<Track>?>(null) }
     val scope = rememberCoroutineScope()
     val focus: FocusManager = LocalFocusManager.current
@@ -459,7 +480,7 @@ fun SearchScreen(vm: PlayerVM) {
     fun saveRecent(q: String) {
         val list = (listOf(q) + recent.filter { it != q }).take(8)
         recent = list
-        prefs.edit().putString("recent_searches", list.joinToString("|")).apply()
+        prefs.edit().putString("recent_searches", org.json.JSONArray(list).toString()).apply()
     }
 
     fun clearRecent() {
@@ -475,7 +496,9 @@ fun SearchScreen(vm: PlayerVM) {
         error = null
         suggestions = emptyList()
         saveRecent(q)
-        scope.launch {
+        // Cancel the older request, so a slow search cannot overwrite a newer one.
+        searchJob?.cancel()
+        searchJob = scope.launch {
             val r = withContext(Dispatchers.IO) {
                 runCatching {
                     val primary = runCatching {
@@ -484,10 +507,16 @@ fun SearchScreen(vm: PlayerVM) {
                     if (!primary.isNullOrEmpty()) primary else Yt.search(q)
                 }
             }
+            if (query.trim() != q) return@launch
             loading = false
-            r.onSuccess { results = it; vm.prefetchTracks(it.take(10)) }
+            r.onSuccess { results = it; vm.prefetchTracks(it.take(2)) }
                 .onFailure { error = "Search failed: ${it.message ?: "network error"}" }
         }
+    }
+
+    // After rotation, repeat the last search so the results come back.
+    LaunchedEffect(Unit) {
+        if (query.isNotBlank() && results == null) doSearch(query.trim())
     }
 
     // Live YouTube Music suggestions while typing (debounced).
@@ -509,7 +538,7 @@ fun SearchScreen(vm: PlayerVM) {
     Column(Modifier.fillMaxSize()) {
         OutlinedTextField(
             value = query,
-            onValueChange = { query = it; results = null; error = null },
+            onValueChange = { query = it; results = null; error = null; searchJob?.cancel(); loading = false },
             modifier = Modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp, top = 20.dp, bottom = 8.dp),
             placeholder = { Text("Songs, artists, moods…") },
             leadingIcon = { Icon(Icons.Filled.Search, null, tint = if (query.isNotBlank()) Accent else Dim) },
@@ -640,12 +669,12 @@ fun SearchScreen(vm: PlayerVM) {
 // ---------------------------------------------------------------- Account
 
 @Composable
-fun AccountButton(vm: PlayerVM, onLogin: () -> Unit) {
+fun AccountButton(vm: PlayerVM, onLogin: () -> Unit, onOpenSettings: () -> Unit = {}) {
     val acc = vm.account
     if (acc == null) {
         TextButton(onClick = onLogin) { Text("Sign in", color = Accent) }
     } else {
-        Art(acc.photo, 40.dp, corner = 20.dp)
+        Art(acc.photo, 40.dp, modifier = Modifier.clickable { onOpenSettings() }, corner = 20.dp)
     }
 }
 
@@ -689,7 +718,9 @@ private fun LibTabCard(label: String, icon: ImageVector, sub: String, selected: 
 
 @Composable
 fun LibraryScreen(vm: PlayerVM) {
-    var tab by remember { mutableStateOf(LibTab.Favourites) }
+    var tabIndex by rememberSaveable { mutableIntStateOf(0) }
+    val tab = LibTab.entries[tabIndex.coerceIn(0, LibTab.entries.lastIndex)]
+    var pendingDelete by remember { mutableStateOf<String?>(null) }
 
     LaunchedEffect(tab, vm.account) {
         if (tab == LibTab.Favourites) vm.loadLiked()
@@ -713,13 +744,17 @@ fun LibraryScreen(vm: PlayerVM) {
                     LibTab.Playlists -> vm.playlists?.let { l -> "${l.size} playlists" } ?: "YouTube Music"
                     LibTab.Stats -> "Your listening"
                 }
-                LibTabCard(it.label, it.icon, sub, selected = tab == it) { tab = it }
+                LibTabCard(it.label, it.icon, sub, selected = tab == it) { tabIndex = it.ordinal }
             }
         }
 
         when (tab) {
-            LibTab.Favourites -> YtState(vm, vm.liked, retry = { vm.loadLiked(force = true) }) { _ ->
+            LibTab.Favourites -> if (vm.account == null) {
                 TrackList(vm, vm.favorites, "Songs you like show up here. Sign in from Settings to sync YouTube Music likes.")
+            } else {
+                YtState(vm, vm.liked, retry = { vm.loadLiked(force = true) }) { _ ->
+                    TrackList(vm, vm.favorites, "Songs you like show up here. Sign in from Settings to sync YouTube Music likes.")
+                }
             }
             LibTab.Recent -> TrackList(vm, vm.recent, "Songs you play show up here.", clearable = true)
             LibTab.Stats -> StatsPanel(vm)
@@ -730,14 +765,14 @@ fun LibraryScreen(vm: PlayerVM) {
                             IconButton(onClick = vm::closeLocalPlaylist) { Icon(Icons.Filled.KeyboardArrowDown, "Back", Modifier.rotate(90f)) }
                             Text(vm.localOpenedName.orEmpty(), maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.titleMedium)
                             Spacer(Modifier.weight(1f))
-                            IconButton(onClick = {
-                                vm.deleteLocalPlaylist(vm.localOpenedName.orEmpty()); vm.closeLocalPlaylist()
-                            }) { Icon(Icons.Filled.Delete, "Delete playlist", tint = Dim) }
+                            IconButton(onClick = { pendingDelete = vm.localOpenedName.orEmpty() }) {
+                                Icon(Icons.Filled.Delete, "Delete playlist", tint = Dim)
+                            }
                         }
                         TrackList(vm, vm.localOpenedTracks, "No songs from this playlist matched - try another.")
                     }
                 }
-                vm.account == null -> SpotifyPlaylistsView(vm, signedIn = false)
+                vm.account == null -> SpotifyPlaylistsView(vm, signedIn = false, onDeleteRequest = { pendingDelete = it })
                 vm.openedPlaylist != null -> {
                     val p = vm.openedPlaylist!!
                     Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(horizontal = 8.dp)) {
@@ -748,15 +783,28 @@ fun LibraryScreen(vm: PlayerVM) {
                         TrackList(vm, list, "This playlist is empty.", sourceId = p.browseId, sourceName = p.title)
                     }
                 }
-                else -> SpotifyPlaylistsView(vm, signedIn = true)
+                else -> SpotifyPlaylistsView(vm, signedIn = true, onDeleteRequest = { pendingDelete = it })
             }
         }
+    }
+    pendingDelete?.let { name ->
+        AlertDialog(
+            onDismissRequest = { pendingDelete = null },
+            title = { Text("Delete playlist?") },
+            text = { Text("\"$name\" will be removed from this device. This cannot be undone.") },
+            confirmButton = {
+                TextButton(onClick = { vm.deleteLocalPlaylist(name); pendingDelete = null }) {
+                    Text("Delete", color = Accent)
+                }
+            },
+            dismissButton = { TextButton(onClick = { pendingDelete = null }) { Text("Cancel", color = Dim) } },
+        )
     }
 }
 
 /** Import-from-Spotify card + locally imported playlists (+ YT playlists when signed in). */
 @Composable
-private fun SpotifyPlaylistsView(vm: PlayerVM, signedIn: Boolean) {
+private fun SpotifyPlaylistsView(vm: PlayerVM, signedIn: Boolean, onDeleteRequest: (String) -> Unit) {
     LazyColumn(Modifier.fillMaxSize()) {
         item { SpotifyImportCard(vm) }
         if (vm.localPlaylists.isNotEmpty()) {
@@ -773,7 +821,7 @@ private fun SpotifyPlaylistsView(vm: PlayerVM, signedIn: Boolean) {
                         Text(name, maxLines = 1, overflow = TextOverflow.Ellipsis)
                         Text("${tracks.size} songs · imported from Spotify", color = Dim, maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.bodySmall)
                     }
-                    IconButton(onClick = { vm.deleteLocalPlaylist(name) }) {
+                    IconButton(onClick = { onDeleteRequest(name) }) {
                         Icon(Icons.Filled.Delete, "Delete", tint = Dim)
                     }
                 }
@@ -979,7 +1027,7 @@ fun SignInNoticeDialog(onProceed: () -> Unit, onDismiss: () -> Unit) {
 private fun OutputDevicesDialog(vm: PlayerVM, onDismiss: () -> Unit) {
     val context = LocalContext.current
     val am = remember { context.getSystemService(android.content.Context.AUDIO_SERVICE) as android.media.AudioManager }
-    val devices = remember {
+    fun currentDevices(): List<android.media.AudioDeviceInfo> {
         val wanted = setOf(
             android.media.AudioDeviceInfo.TYPE_BLUETOOTH_A2DP,
             android.media.AudioDeviceInfo.TYPE_WIRED_HEADPHONES,
@@ -989,7 +1037,21 @@ private fun OutputDevicesDialog(vm: PlayerVM, onDismiss: () -> Unit) {
             android.media.AudioDeviceInfo.TYPE_BUILTIN_SPEAKER,
             android.media.AudioDeviceInfo.TYPE_BUILTIN_EARPIECE,
         )
-        am.getDevices(android.media.AudioManager.GET_DEVICES_OUTPUTS).filter { it.type in wanted }.toList()
+        return am.getDevices(android.media.AudioManager.GET_DEVICES_OUTPUTS).filter { it.type in wanted }.toList()
+    }
+    // Update the list live, so a headset connected while the dialog is open shows up.
+    var devices by remember { mutableStateOf(currentDevices()) }
+    DisposableEffect(am) {
+        val callback = object : android.media.AudioDeviceCallback() {
+            override fun onAudioDevicesAdded(added: Array<out android.media.AudioDeviceInfo>?) {
+                devices = currentDevices()
+            }
+            override fun onAudioDevicesRemoved(removed: Array<out android.media.AudioDeviceInfo>?) {
+                devices = currentDevices()
+            }
+        }
+        am.registerAudioDeviceCallback(callback, null)
+        onDispose { am.unregisterAudioDeviceCallback(callback) }
     }
     AlertDialog(
         onDismissRequest = onDismiss,
@@ -1282,10 +1344,9 @@ fun NowPlayingScreen(vm: PlayerVM, onClose: () -> Unit) {
                         )
                     }
                 }
-                if (vm.lyricsText.isNotBlank()) {
-                    IconButton(onClick = { editLyrics = true }, modifier = Modifier.size(30.dp)) {
-                        Icon(Icons.Filled.Edit, "Edit lyrics", Modifier.size(16.dp), tint = Dim)
-                    }
+                // Always available, so lyrics can be added to a song that has none.
+                IconButton(onClick = { editLyrics = true }, modifier = Modifier.size(30.dp)) {
+                    Icon(Icons.Filled.Edit, "Edit lyrics", Modifier.size(16.dp), tint = Dim)
                 }
             }
             // title + artist on the left, favourite heart on the right (like Spotify / YT Music)
@@ -1423,7 +1484,11 @@ fun NowPlayingScreen(vm: PlayerVM, onClose: () -> Unit) {
 /** Pick (or create) a local playlist to save the current song into. */
 @Composable
 private fun AddToPlaylistDialog(vm: PlayerVM, onDismiss: () -> Unit) {
-    val t = vm.current ?: run { onDismiss(); return }
+    val t = vm.current
+    if (t == null) {
+        LaunchedEffect(Unit) { onDismiss() }
+        return
+    }
     LaunchedEffect(t.id) { vm.loadLocalPlaylists() }
     var newName by remember { mutableStateOf("") }
     AlertDialog(
@@ -1484,11 +1549,13 @@ private fun VerticalSlider(
     onValueChange: (Float) -> Unit,
     valueRange: ClosedFloatingPointRange<Float>,
     modifier: Modifier = Modifier,
+    onValueChangeFinished: () -> Unit = {},
 ) {
     Box(modifier, contentAlignment = Alignment.Center) {
         Slider(
             value = value,
             onValueChange = onValueChange,
+            onValueChangeFinished = onValueChangeFinished,
             valueRange = valueRange,
             modifier = Modifier.width(150.dp).graphicsLayer { rotationZ = -90f },
         )
@@ -1503,7 +1570,11 @@ fun SoundControls() {
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
             Column(Modifier.weight(1f)) {
                 Text("Equalizer", style = MaterialTheme.typography.titleSmall)
-                Text("Shape the sound across ${AudioFx.bandCount} bands", color = Dim, style = MaterialTheme.typography.bodySmall)
+                Text(
+                    if (AudioFx.bandCount > 0) "Shape the sound across ${AudioFx.bandCount} bands"
+                    else "Play a song to load the equalizer bands",
+                    color = Dim, style = MaterialTheme.typography.bodySmall,
+                )
             }
             Switch(checked = AudioFx.eqEnabled, onCheckedChange = { AudioFx.setEqualizerEnabled(it) })
         }
@@ -1520,6 +1591,7 @@ fun SoundControls() {
                             onValueChange = { AudioFx.setBandGain(band, it.toInt()) },
                             valueRange = range.first.toFloat()..range.second.toFloat(),
                             modifier = Modifier.width(44.dp).height(150.dp),
+                            onValueChangeFinished = { AudioFx.persist() },
                         )
                         Text(AudioFx.bandLabels.getOrNull(band).orEmpty(), style = MaterialTheme.typography.labelSmall, color = Dim)
                     }
@@ -1536,6 +1608,7 @@ fun SoundControls() {
         Slider(
             value = AudioFx.bassPercent.toFloat(),
             onValueChange = { AudioFx.setBass(it.toInt()) },
+            onValueChangeFinished = { AudioFx.persist() },
             valueRange = 0f..100f,
         )
         Row(Modifier.fillMaxWidth().padding(top = 4.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -1548,6 +1621,7 @@ fun SoundControls() {
         Slider(
             value = AudioFx.surroundPercent.toFloat(),
             onValueChange = { AudioFx.setSurround(it.toInt()) },
+            onValueChangeFinished = { AudioFx.persist() },
             valueRange = 0f..100f,
         )
         Row(Modifier.fillMaxWidth().padding(top = 4.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -1684,22 +1758,24 @@ fun WhatsNewDialog(release: Updater.Release?, versionName: String, onDismiss: ()
 private fun UpdateCard() {
     val context = LocalContext.current
     val versionName = remember {
-        runCatching { context.packageManager.getPackageInfo(context.packageName, 0).versionName }.getOrNull() ?: "1.0.1"
+        runCatching { context.packageManager.getPackageInfo(context.packageName, 0).versionName }
+            .getOrNull().orEmpty().ifBlank { "unknown" }
     }
     var checking by remember { mutableStateOf(false) }
     var updateStatus by remember { mutableStateOf<String?>(null) }
     var updateUrl by remember { mutableStateOf<String?>(null) }
     var showInfo by remember { mutableStateOf(false) }
+    var canInstall by remember { mutableStateOf(context.packageManager.canRequestPackageInstalls()) }
     val scope = rememberCoroutineScope()
-    fun isNewer(remote: String, current: String): Boolean {
-        val r = remote.split('.').map { it.filter { ch -> ch.isDigit() }.toIntOrNull() ?: 0 }
-        val c = current.split('.').map { it.toIntOrNull() ?: 0 }
-        for (i in 0 until 3) {
-            val rv = r.getOrNull(i) ?: 0
-            val cv = c.getOrNull(i) ?: 0
-            if (rv != cv) return rv > cv
+    val lifecycleOwner = LocalLifecycleOwner.current
+    DisposableEffect(lifecycleOwner) {
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_RESUME) {
+                canInstall = context.packageManager.canRequestPackageInstalls()
+            }
         }
-        return false
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
     }
     SettingsCard {
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
@@ -1713,6 +1789,7 @@ private fun UpdateCard() {
         }
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
             TextButton(onClick = {
+                if (checking) return@TextButton
                 checking = true
                 updateStatus = null
                 scope.launch {
@@ -1754,6 +1831,16 @@ private fun UpdateCard() {
                 if (AutoUpdater.busy) CircularProgressIndicator(Modifier.size(14.dp), strokeWidth = 2.dp, color = Accent)
                 Text(st, color = Dim, style = MaterialTheme.typography.bodySmall)
             }
+        }
+        if (AutoUpdater.enabled && !canInstall) {
+            TextButton(onClick = {
+                runCatching {
+                    context.startActivity(Intent(
+                        android.provider.Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES,
+                        Uri.parse("package:${context.packageName}"),
+                    ))
+                }
+            }) { Text("Allow app installs", color = Accent) }
         }
         updateStatus?.let { st ->
             Text(st, color = if (st.startsWith("New")) Accent else Dim, style = MaterialTheme.typography.bodySmall)
@@ -1806,11 +1893,12 @@ private fun SettingsCard(content: @Composable ColumnScope.() -> Unit) {
 
 /** Material 3 filter chips: pick-one options with native selection styling. */
 @Composable
-private fun SettingsChips(options: List<String>, selected: Int, onSelect: (Int) -> Unit) {
+private fun SettingsChips(options: List<String>, selected: Int, enabled: Boolean = true, onSelect: (Int) -> Unit) {
     Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
         options.forEachIndexed { i, label ->
             FilterChip(
                 selected = selected == i,
+                enabled = enabled,
                 onClick = { onSelect(i) },
                 label = { Text(label, maxLines = 1) },
                 colors = FilterChipDefaults.filterChipColors(
@@ -1847,6 +1935,7 @@ fun SettingsScreen(vm: PlayerVM, onLogin: () -> Unit) {
     val context = LocalContext.current
     var cacheSize by remember { mutableLongStateOf(0L) }
     var confirmReset by remember { mutableStateOf(false) }
+    var confirmSignOut by remember { mutableStateOf(false) }
     var songStats by remember { mutableStateOf(0 to 0L) }
     var lyricStats by remember { mutableStateOf(0 to 0L) }
     val scope = rememberCoroutineScope()
@@ -1902,7 +1991,7 @@ fun SettingsScreen(vm: PlayerVM, onLogin: () -> Unit) {
                             Text(acc.name, maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.titleMedium)
                             Text("YouTube Music connected", color = Dim, style = MaterialTheme.typography.bodySmall)
                         }
-                        TextButton(onClick = vm::signOut) { Text("Sign out", color = Dim) }
+                        TextButton(onClick = { confirmSignOut = true }) { Text("Sign out", color = Dim) }
                     } else {
                         Icon(Icons.Filled.AccountCircle, null, Modifier.size(48.dp), tint = Accent)
                         Column(Modifier.weight(1f).padding(horizontal = 12.dp)) {
@@ -1919,8 +2008,9 @@ fun SettingsScreen(vm: PlayerVM, onLogin: () -> Unit) {
         item { SectionTitle("Appearance") }
         item {
             SettingsCard {
+                val dynamic = ThemeStore.useDynamicColors && android.os.Build.VERSION.SDK_INT >= 31
                 Text("Theme", style = MaterialTheme.typography.titleMedium)
-                SettingsChips(AllPalettes.map { it.name }, AllPalettes.indexOfFirst { it.name == ThemeStore.palette.name }) { i -> ThemeStore.select(AllPalettes[i]) }
+                SettingsChips(AllPalettes.map { it.name }, AllPalettes.indexOfFirst { it.name == ThemeStore.palette.name }, enabled = !dynamic) { i -> ThemeStore.select(AllPalettes[i]) }
                 Text("Accent colour", style = MaterialTheme.typography.titleMedium, modifier = Modifier.padding(top = 4.dp))
                 Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                     ThemeStore.accentChoices.forEach { colour ->
@@ -1928,10 +2018,19 @@ fun SettingsScreen(vm: PlayerVM, onLogin: () -> Unit) {
                             Modifier.size(34.dp).clip(CircleShape).background(colour)
                                 .border(if (ThemeStore.selectedAccent == colour) 3.dp else 1.dp,
                                     if (ThemeStore.selectedAccent == colour) MaterialTheme.colorScheme.onBackground else Dim, CircleShape)
-                                .clickable { ThemeStore.selectAccent(colour) }
+                                .clickable(enabled = !dynamic) { ThemeStore.selectAccent(colour) }
                         )
                     }
                 }
+                if (dynamic) {
+                    Text("Material You takes the theme and accent colours from your wallpaper. Turn it off to pick your own.", color = Dim, style = MaterialTheme.typography.bodySmall)
+                }
+                SettingsSwitchRow(
+                    "Tint from cover art",
+                    "Use the playing song's cover colour across the app",
+                    ThemeStore.artworkTint,
+                    ThemeStore::updateArtworkTint,
+                )
                 SettingsSwitchRow("Glass effects", "Use translucent player surfaces", ThemeStore.glassEffects, ThemeStore::updateGlassEffects)
                 SettingsSwitchRow(
                     "Material You colours",
@@ -1957,7 +2056,7 @@ fun SettingsScreen(vm: PlayerVM, onLogin: () -> Unit) {
                 val speeds = listOf(0.75f, 1f, 1.25f, 1.5f, 1.75f, 2f)
                 SettingsChips(speeds.map { "${it}x" }, speeds.indexOfFirst { it == vm.playbackSpeed }.coerceAtLeast(0)) { i -> vm.updatePlaybackSpeed(speeds[i]) }
                 Text("Skip fade: ${vm.crossfadeSeconds}s", color = Dim, style = MaterialTheme.typography.bodySmall)
-                Slider(value = vm.crossfadeSeconds.toFloat(), onValueChange = { vm.setCrossfade(it.toInt()) }, valueRange = 0f..8f)
+                Slider(value = vm.crossfadeSeconds.toFloat(), onValueChange = { vm.setCrossfade(it.toInt()) }, onValueChangeFinished = { vm.saveCrossfade() }, valueRange = 0f..8f)
                 Text("Sleep timer", style = MaterialTheme.typography.titleMedium)
                 val sleep = listOf(0, 15, 30, 45, 60)
                 SettingsChips(sleep.map { if (it == 0) "Off" else "${it}m" }, sleep.indexOf(vm.sleepTimerMinutes).coerceAtLeast(0)) { i -> vm.setSleepTimer(sleep[i]) }
@@ -1995,7 +2094,7 @@ fun SettingsScreen(vm: PlayerVM, onLogin: () -> Unit) {
                 Row(Modifier.fillMaxWidth()) {
                     Column(Modifier.weight(1f)) {
                         Text("${vm.trackedSongCount}", style = MaterialTheme.typography.headlineSmall, color = Accent)
-                        Text("Songs played", color = Dim, style = MaterialTheme.typography.bodySmall)
+                        Text("Different songs played", color = Dim, style = MaterialTheme.typography.bodySmall)
                     }
                     Column(Modifier.weight(1f)) {
                         Text(fmtListening(vm.totalListeningMs), style = MaterialTheme.typography.headlineSmall, color = Accent)
@@ -2033,7 +2132,7 @@ fun SettingsScreen(vm: PlayerVM, onLogin: () -> Unit) {
                     TextButton(onClick = {
                         scope.launch(Dispatchers.IO) {
                             runCatching { context.cacheDir.listFiles()?.forEach { it.deleteRecursively() } }
-                            AudioCache.clear()
+                            AudioCache.clear(keepKey = vm.current?.takeIf { !it.isLocal }?.id)
                             withContext(Dispatchers.Main) { measureCache() }
                         }
                     }) { Text("Clear", color = Accent) }
@@ -2042,7 +2141,7 @@ fun SettingsScreen(vm: PlayerVM, onLogin: () -> Unit) {
                 Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                     Column(Modifier.weight(1f)) {
                         Text("Saved lyrics", style = MaterialTheme.typography.titleMedium)
-                        Text("${lyricStats.first} lyrics cached · ${fmtBytes(lyricStats.second)} from every source",
+                        Text("${lyricStats.first} lyrics cached · ${fmtBytes(lyricStats.second)} saved",
                             color = if (lyricStats.first > 0) Accent else Dim, style = MaterialTheme.typography.bodySmall)
                     }
                     TextButton(onClick = { vm.clearLyricsCache(); measureCache() }) { Text("Clear", color = Accent) }
@@ -2072,7 +2171,8 @@ fun SettingsScreen(vm: PlayerVM, onLogin: () -> Unit) {
             SettingsCard {
                 Text("Rustym for Android", style = MaterialTheme.typography.titleMedium)
                 val versionName = remember {
-                    runCatching { context.packageManager.getPackageInfo(context.packageName, 0).versionName }.getOrNull() ?: "1.0.1"
+                    runCatching { context.packageManager.getPackageInfo(context.packageName, 0).versionName }
+                        .getOrNull().orEmpty().ifBlank { "unknown" }
                 }
                 Text("Version $versionName · Music, without distractions.", color = Dim, style = MaterialTheme.typography.bodySmall)
                 Text("Developed by Jagan Srinivasan", color = Dim, style = MaterialTheme.typography.bodySmall)
@@ -2105,6 +2205,15 @@ fun SettingsScreen(vm: PlayerVM, onLogin: () -> Unit) {
             text = { Text("Your per-song play counts and total listening time will be erased. This cannot be undone.") },
             confirmButton = { TextButton(onClick = { vm.resetPlayStats(); confirmReset = false }) { Text("Reset", color = Accent) } },
             dismissButton = { TextButton(onClick = { confirmReset = false }) { Text("Cancel", color = Dim) } },
+        )
+    }
+    if (confirmSignOut) {
+        AlertDialog(
+            onDismissRequest = { confirmSignOut = false },
+            title = { Text("Sign out of YouTube Music?") },
+            text = { Text("Your liked songs and playlists from YouTube Music are removed from this device. Songs stored on the phone stay.") },
+            confirmButton = { TextButton(onClick = { vm.signOut(); confirmSignOut = false }) { Text("Sign out", color = Accent) } },
+            dismissButton = { TextButton(onClick = { confirmSignOut = false }) { Text("Cancel", color = Dim) } },
         )
     }
 }

@@ -67,6 +67,7 @@ fun LoginScreen(vm: PlayerVM, onClose: () -> Unit) {
     var status by remember { mutableStateOf("Sign in with the Google account you use for YouTube Music") }
     var busy by remember { mutableStateOf(false) }
     var showPaste by remember { mutableStateOf(false) }
+    var lastAttempt by remember { mutableStateOf("") }
     var webView by remember { mutableStateOf<WebView?>(null) }
     val scope = rememberCoroutineScope()
 
@@ -107,7 +108,12 @@ fun LoginScreen(vm: PlayerVM, onClose: () -> Unit) {
             delay(1500)
             if (!busy) {
                 val c = webCookies()
-                if (Auth.hasLoginCookie(c)) finish(c, fromWeb = true)
+                // Retry only when the cookies changed; do not repeat a failed check every 1.5 s.
+                val key = c.entries.joinToString(";") { "${it.key}=${it.value}" }
+                if (Auth.hasLoginCookie(c) && key != lastAttempt) {
+                    lastAttempt = key
+                    finish(c, fromWeb = true)
+                }
             }
         }
     }

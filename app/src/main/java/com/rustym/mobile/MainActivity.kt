@@ -1,9 +1,11 @@
 package com.rustym.mobile
 
 import android.Manifest
+import android.content.pm.PackageManager
 import android.os.Build
 import android.content.Intent
 import android.os.Bundle
+import androidx.core.content.ContextCompat
 import androidx.activity.viewModels
 import com.rustym.mobile.data.LocalMusic
 import androidx.compose.material.icons.filled.PhoneAndroid
@@ -45,8 +47,10 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.vector.ImageVector
@@ -105,10 +109,13 @@ private enum class Tab(val label: String, val icon: ImageVector) {
 
 @Composable
 private fun RustymRoot(vm: PlayerVM = viewModel()) {
-    var tab by remember { mutableStateOf(Tab.entries[vm.startTab.coerceIn(0, Tab.entries.lastIndex)]) }
-    var showPlayer by remember { mutableStateOf(false) }
-    var showLogin by remember { mutableStateOf(false) }
-    var showSignInNotice by remember { mutableStateOf(false) }
+    // rememberSaveable keeps the open tab and dialogs across rotation / activity recreation.
+    val tabs = Tab.entries
+    var tabIndex by rememberSaveable { mutableIntStateOf(vm.startTab.coerceIn(0, tabs.lastIndex)) }
+    val tab = tabs[tabIndex.coerceIn(0, tabs.lastIndex)]
+    var showPlayer by rememberSaveable { mutableStateOf(false) }
+    var showLogin by rememberSaveable { mutableStateOf(false) }
+    var showSignInNotice by rememberSaveable { mutableStateOf(false) }
     val snackbar = remember { SnackbarHostState() }
     val context = LocalContext.current
 
@@ -147,7 +154,11 @@ private fun RustymRoot(vm: PlayerVM = viewModel()) {
     // Android 13+: notification permission is needed to show the playback controls.
     val permission = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) {}
     LaunchedEffect(Unit) {
-        if (Build.VERSION.SDK_INT >= 33) permission.launch(Manifest.permission.POST_NOTIFICATIONS)
+        if (Build.VERSION.SDK_INT >= 33 &&
+            ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
+        ) {
+            permission.launch(Manifest.permission.POST_NOTIFICATIONS)
+        }
     }
     // The whole app wears the colour of the last played song, from the very first frame.
     LaunchedEffect(Unit) {
@@ -167,13 +178,17 @@ private fun RustymRoot(vm: PlayerVM = viewModel()) {
             bottomBar = {
                 Column {
                     MiniPlayer(vm) { showPlayer = true }
-                    RustymNavBar(tab) { tab = it }
+                    RustymNavBar(tab) { tabIndex = it.ordinal }
                 }
             },
         ) { pad ->
             Box(Modifier.padding(pad)) {
                 when (tab) {
-                    Tab.Home -> HomeScreen(vm) { showSignInNotice = true }
+                    Tab.Home -> HomeScreen(
+                        vm,
+                        onLogin = { showSignInNotice = true },
+                        onOpenSettings = { tabIndex = Tab.Settings.ordinal },
+                    )
                     Tab.Search -> SearchScreen(vm)
                     Tab.Local -> LocalScreen(vm)
                     Tab.Library -> LibraryScreen(vm)

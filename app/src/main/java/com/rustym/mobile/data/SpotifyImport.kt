@@ -35,8 +35,10 @@ object SpotifyImport {
         val html = connection.getInputStream().bufferedReader().use { it.readText() }
 
         val marker = "<script id=\"__NEXT_DATA__\" type=\"application/json\">"
-        val json = html.substringAfter(marker).substringBefore("</script>")
-        if (json.isBlank() || json == html) throw IllegalStateException("Spotify embed page could not be read")
+        val at = html.indexOf(marker)
+        if (at < 0) throw IllegalStateException("Spotify embed page could not be read")
+        val json = html.substring(at + marker.length).substringBefore("</script>")
+        if (json.isBlank()) throw IllegalStateException("Spotify embed page could not be read")
         val entity = JSONObject(json)
             .getJSONObject("props")
             .getJSONObject("pageProps")

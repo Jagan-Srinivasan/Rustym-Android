@@ -20,7 +20,8 @@ object LocalMusic {
             MediaStore.Audio.Media.ALBUM_ID,
             MediaStore.Audio.Media.DURATION,
         )
-        val selection = "${MediaStore.Audio.Media.IS_MUSIC} != 0 AND ${MediaStore.Audio.Media.DURATION} >= 30000"
+        // No duration limit: short songs and interludes are music too.
+        val selection = "${MediaStore.Audio.Media.IS_MUSIC} != 0"
         runCatching {
             ctx.contentResolver.query(
                 MediaStore.Audio.Media.EXTERNAL_CONTENT_URI, projection, selection, null,

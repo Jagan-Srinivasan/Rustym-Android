@@ -28,8 +28,20 @@ object PlayerWidget {
     // Artwork is decoded on the service's IO scope; keep the last bitmap to avoid re-decoding.
     private var lastUrl: String? = null
     private var lastArt: Bitmap? = null
+    // Last painted state, so the widget can repaint itself without starting the service.
+    @Volatile private var lastTrack: Track? = null
+    @Volatile private var lastPlaying: Boolean = false
 
     fun update(context: Context, track: Track?, isPlaying: Boolean) {
+        lastTrack = track
+        lastPlaying = isPlaying
+        paint(context, track, isPlaying)
+    }
+
+    /** Repaint with the last known state. Safe to call from a widget broadcast. */
+    fun repaint(context: Context) = paint(context, lastTrack, lastPlaying)
+
+    private fun paint(context: Context, track: Track?, isPlaying: Boolean) {
         val manager = AppWidgetManager.getInstance(context)
         val views = RemoteViews(context.packageName, R.layout.player_widget)
 
@@ -82,19 +94,19 @@ object PlayerWidget {
 
     private fun decodeArt(url: String): Bitmap? = runCatching {
         val hi = Regex("=w\\d+-h\\d+")
-        java.net.URL(url.replace(hi, "=w200-h200")).openStream().use { BitmapFactory.decodeStream(it) }
+        val c = (java.net.URL(url.replace(hi, "=w200-h200")).openConnection() as java.net.HttpURLConnection).apply {
+            connectTimeout = 8000
+            readTimeout = 8000
+        }
+        try { c.inputStream.use { BitmapFactory.decodeStream(it) } } finally { c.disconnect() }
     }.getOrNull()
 }
 
 /** Receiver the system calls when a widget is placed, restored, or the pack requests an update. */
 class PlayerWidgetProvider : AppWidgetProvider() {
     override fun onUpdate(context: Context, manager: AppWidgetManager, appWidgetIds: IntArray) {
-        // The service owns the truth; ask it to paint the widgets if it is around.
-        runCatching {
-            context.startService(
-                Intent(context, PlaybackService::class.java).setAction(PlayerWidget.ACTION_REFRESH)
-            )
-        }
-        // If the service cannot start (background limits), the last painted state stays visible.
+        // Paint from the last known state. Starting the service from a background
+        // broadcast is blocked on Android 8+, so do not rely on it here.
+        runCatching { PlayerWidget.repaint(context) }
     }
 }

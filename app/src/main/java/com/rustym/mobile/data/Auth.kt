@@ -18,13 +18,14 @@ object Auth {
     private lateinit var app: Context
     @Volatile private var map: Map<String, String> = emptyMap()
     @Volatile private var cachedPrefs: SharedPreferences? = null
+    @Volatile private var storageTried = false
     @Volatile private var ready = false
     private val readyListeners = CopyOnWriteArrayList<() -> Unit>()
 
     fun init(ctx: Context) {
         app = ctx.applicationContext
         kotlin.concurrent.thread(name = "auth-load") {
-            map = parse(prefs().getString("cookies", "").orEmpty())
+            map = parse(prefs()?.getString("cookies", "").orEmpty())
             ready = true
             readyListeners.forEach { runCatching { it() } }
         }
@@ -35,10 +36,14 @@ object Auth {
         if (ready) block() else readyListeners.add(block)
     }
 
-    private fun prefs(): SharedPreferences {
+    /** Encrypted storage, or null when the device Keystore is broken. */
+    private fun prefs(): SharedPreferences? {
         cachedPrefs?.let { return it }
+        if (storageTried) return null
         synchronized(this) {
             cachedPrefs?.let { return it }
+            if (storageTried) return null
+            storageTried = true
             return try {
                 val key = MasterKey.Builder(app).setKeyScheme(MasterKey.KeyScheme.AES256_GCM).build()
                 EncryptedSharedPreferences.create(
@@ -47,8 +52,8 @@ object Auth {
                     EncryptedSharedPreferences.PrefValueEncryptionScheme.AES256_GCM,
                 ).also { cachedPrefs = it }
             } catch (e: Exception) {
-                // Some devices have a broken Keystore; the app-private file is still sandboxed from other apps.
-                app.getSharedPreferences("auth_plain", Context.MODE_PRIVATE).also { cachedPrefs = it }
+                // Never write login cookies unencrypted: keep this session in memory only.
+                null
             }
         }
     }
@@ -72,11 +77,11 @@ object Auth {
 
     fun save(cookies: Map<String, String>) {
         map = LinkedHashMap(cookies)
-        prefs().edit().putString("cookies", cookies.entries.joinToString("; ") { "${it.key}=${it.value}" }).apply()
+        prefs()?.edit()?.putString("cookies", cookies.entries.joinToString("; ") { "${it.key}=${it.value}" })?.apply()
     }
 
     fun clear() {
         map = emptyMap()
-        prefs().edit().remove("cookies").apply()
+        prefs()?.edit()?.remove("cookies")?.apply()
     }
 }

@@ -24,6 +24,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.toArgb
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalView
 import androidx.core.graphics.ColorUtils
@@ -122,6 +123,7 @@ object ThemeStore {
     private const val ACCENT_KEY = "accent"
     private const val GLASS_KEY = "glass"
     private const val DYNAMIC_KEY = "dynamic_colors"
+    private const val ARTWORK_KEY = "artwork_tint"
     private var prefs: SharedPreferences? = null
 
     var palette by mutableStateOf(MidnightPalette)
@@ -132,6 +134,9 @@ object ThemeStore {
     var glassEffects by mutableStateOf(true)
         private set
     var useDynamicColors by mutableStateOf(false)
+        private set
+    /** Colour the app from the song's cover art. Off = use the picked accent colour. */
+    var artworkTint by mutableStateOf(true)
         private set
     private var basePalette: Palette = MidnightPalette
 
@@ -150,19 +155,29 @@ object ThemeStore {
         selectedAccent = accent
         glassEffects = p.getBoolean(GLASS_KEY, true)
         useDynamicColors = p.getBoolean(DYNAMIC_KEY, false)
+        artworkTint = p.getBoolean(ARTWORK_KEY, true)
         palette = basePalette.withSafeAccent(accent)
     }
 
     fun select(p: Palette) {
         basePalette = p
-        palette = p.withSafeAccent(palette.accent)
-        prefs?.edit()?.putString(KEY, p.name)?.apply()
+        selectedAccent = p.accent
+        palette = p.withSafeAccent(p.accent)
+        prefs?.edit()?.putString(KEY, p.name)?.putInt(ACCENT_KEY, p.accent.toArgb())?.apply()
     }
 
+    /** Picking a colour stops cover-art tinting, so the chosen colour is kept while music plays. */
     fun selectAccent(color: Color) {
         selectedAccent = color
+        artworkTint = false
         palette = basePalette.withSafeAccent(color)
-        prefs?.edit()?.putInt(ACCENT_KEY, color.toArgb())?.apply()
+        prefs?.edit()?.putInt(ACCENT_KEY, color.toArgb())?.putBoolean(ARTWORK_KEY, false)?.apply()
+    }
+
+    fun updateArtworkTint(enabled: Boolean) {
+        artworkTint = enabled
+        prefs?.edit()?.putBoolean(ARTWORK_KEY, enabled)?.apply()
+        palette = basePalette.withSafeAccent(selectedAccent)
     }
 
     fun updateGlassEffects(enabled: Boolean) {
@@ -179,6 +194,7 @@ object ThemeStore {
     /** Colours the whole app from the last played song: accent + tinted background/surfaces.
      *  Dark/grey/brown swatches are contrast-lifted instead of making icon glyphs disappear. */
     fun applyArtworkAccent(color: Color) {
+        if (!artworkTint) return
         val tinted = basePalette.withArtwork(color)
         palette = tinted.withSafeAccent(basePalette.accent)
     }
@@ -245,15 +261,20 @@ private fun Palette.toScheme(): ColorScheme {
 fun RustymTheme(content: @Composable () -> Unit) {
     val context = LocalContext.current
     val base = ThemeStore.palette
+    val config = LocalConfiguration.current
     // Material You: when enabled on Android 12+, every token comes from the wallpaper palette.
+    // remember() keeps the Palette identity stable, so the MaterialTheme scheme is not rebuilt
+    // on every recomposition.
     val p = if (ThemeStore.useDynamicColors && android.os.Build.VERSION.SDK_INT >= 31) {
         val dyn = if (base.isLight) dynamicLightColorScheme(context) else dynamicDarkColorScheme(context)
-        Palette(
-            name = "Material You", isLight = base.isLight,
-            accent = dyn.primary, bg = dyn.background,
-            surface1 = dyn.surfaceContainerLow, surface2 = dyn.surfaceContainer,
-            dim = dyn.onSurfaceVariant, onBg = dyn.onBackground,
-        ).withSafeAccent(ThemeStore.selectedAccent)
+        remember(base.isLight, ThemeStore.selectedAccent, config) {
+            Palette(
+                name = "Material You", isLight = base.isLight,
+                accent = dyn.primary, bg = dyn.background,
+                surface1 = dyn.surfaceContainerLow, surface2 = dyn.surfaceContainer,
+                dim = dyn.onSurfaceVariant, onBg = dyn.onBackground,
+            ).withSafeAccent(ThemeStore.selectedAccent)
+        }
     } else base
     val view = LocalView.current
     if (!view.isInEditMode) {

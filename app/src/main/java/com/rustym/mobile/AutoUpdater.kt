@@ -63,13 +63,22 @@ object AutoUpdater {
                     return "New version ${latest.tag} is out, but it has no APK attached yet.".also { status = it }
             }
 
+            if (!context.packageManager.canRequestPackageInstalls()) {
+                return "Allow \"Install unknown apps\" for Rustym in Android settings, then try again.".also { status = it }
+            }
+
             status = "Downloading Rustym ${latest.tag.removePrefix("v")}…"
-            val apk = downloadApk(latest.apkUrl) { pct ->
+            val apk = downloadApk(context, latest.apkUrl) { pct ->
                 if (pct != null) status = "Downloading… $pct%"
             } ?: return "Download failed - check your connection.".also { status = it }
 
             status = "Ready to install - confirm in the dialog…"
-            stageInstall(context, apk)
+            val staged = withContext(Dispatchers.IO) { runCatching { stageInstall(context, apk) } }
+            if (staged.isFailure) {
+                apk.delete()
+                val why = staged.exceptionOrNull()?.message.orEmpty()
+                return "Couldn't start the install${if (why.isNotBlank()) " - $why" else ""}.".also { status = it }
+            }
             return "Rustym ${latest.tag.removePrefix("v")} is ready - tap Install in the dialog."
         } finally {
             busy = false
@@ -77,7 +86,7 @@ object AutoUpdater {
     }
 
     /** Streams the release APK into the app cache, reporting percent progress. */
-    private suspend fun downloadApk(url: String, onProgress: (Int?) -> Unit): File? =
+    private suspend fun downloadApk(context: Context, url: String, onProgress: (Int?) -> Unit): File? =
         withContext(Dispatchers.IO) {
             runCatching {
                 val c = (java.net.URL(url).openConnection() as java.net.HttpURLConnection).apply {
@@ -86,7 +95,7 @@ object AutoUpdater {
                 }
                 if (c.responseCode !in 200..299) return@runCatching null
                 val total = c.contentLengthLong.takeIf { it > 0 }
-                val out = File(java.io.File.createTempFile("rustym-update", ".apk").parentFile, "rustym-update.apk")
+                val out = File(context.cacheDir, "rustym-update.apk").apply { delete() }
                 c.inputStream.use { input ->
                     out.outputStream().use { output ->
                         if (total == null) input.copyTo(output)
@@ -123,47 +132,52 @@ object AutoUpdater {
             PackageInstaller.SessionParams(PackageInstaller.SessionParams.MODE_FULL_INSTALL)
         )
         val session = installer.openSession(sessionId)
-        apk.inputStream().use { input ->
-            session.openWrite("rustym_apk", 0, apk.length()).use { out ->
-                input.copyTo(out)
-                session.fsync(out)
+        try {
+            apk.inputStream().use { input ->
+                session.openWrite("rustym_apk", 0, apk.length()).use { out ->
+                    input.copyTo(out)
+                    session.fsync(out)
+                }
             }
-        }
-        val statusIntent = Intent(ACTION_INSTALL_STATUS).setPackage(appContext.packageName)
-        val flags = PendingIntent.FLAG_UPDATE_CURRENT or
-            (if (Build.VERSION.SDK_INT >= 31) PendingIntent.FLAG_MUTABLE else 0)
-        session.commit(PendingIntent.getBroadcast(appContext, sessionId, statusIntent, flags).intentSender)
-        session.close()
 
-        val receiver = object : BroadcastReceiver() {
-            override fun onReceive(ctx: Context, intent: Intent) {
-                val extras = intent.extras ?: return
-                when (extras.getInt(PackageInstaller.EXTRA_STATUS, -1)) {
-                    PackageInstaller.STATUS_PENDING_USER_ACTION -> {
-                        @Suppress("DEPRECATION")
-                        val confirm = extras.get(Intent.EXTRA_INTENT) as? Intent
-                        runCatching {
-                            confirm?.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-                            appContext.startActivity(confirm!!)
+            // Register before commit so the install status broadcast cannot arrive first.
+            val receiver = object : BroadcastReceiver() {
+                override fun onReceive(ctx: Context, intent: Intent) {
+                    val extras = intent.extras ?: return
+                    when (extras.getInt(PackageInstaller.EXTRA_STATUS, -1)) {
+                        PackageInstaller.STATUS_PENDING_USER_ACTION -> {
+                            @Suppress("DEPRECATION")
+                            val confirm = extras.get(Intent.EXTRA_INTENT) as? Intent
+                            runCatching {
+                                confirm?.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                                appContext.startActivity(confirm!!)
+                            }
                         }
-                    }
-                    PackageInstaller.STATUS_SUCCESS -> {
-                        status = "Install confirmed - the new version starts after it finishes."
-                        runCatching { appContext.unregisterReceiver(this) }
-                    }
-                    else -> {
-                        val msg = extras.getString(PackageInstaller.EXTRA_STATUS_MESSAGE).orEmpty()
-                        status = "Install didn't finish${if (msg.isNotBlank()) " - $msg" else ""}."
-                        runCatching { appContext.unregisterReceiver(this) }
+                        PackageInstaller.STATUS_SUCCESS -> {
+                            status = "Install confirmed - the new version starts after it finishes."
+                            runCatching { appContext.unregisterReceiver(this) }
+                        }
+                        else -> {
+                            val msg = extras.getString(PackageInstaller.EXTRA_STATUS_MESSAGE).orEmpty()
+                            status = "Install didn't finish${if (msg.isNotBlank()) " - $msg" else ""}."
+                            runCatching { appContext.unregisterReceiver(this) }
+                        }
                     }
                 }
             }
-        }
-        val filter = IntentFilter(ACTION_INSTALL_STATUS)
-        if (Build.VERSION.SDK_INT >= 33) {
-            appContext.registerReceiver(receiver, filter, ContextCompat.RECEIVER_NOT_EXPORTED)
-        } else {
-            appContext.registerReceiver(receiver, filter)
+            val filter = IntentFilter(ACTION_INSTALL_STATUS)
+            if (Build.VERSION.SDK_INT >= 33) {
+                appContext.registerReceiver(receiver, filter, ContextCompat.RECEIVER_NOT_EXPORTED)
+            } else {
+                appContext.registerReceiver(receiver, filter)
+            }
+
+            val statusIntent = Intent(ACTION_INSTALL_STATUS).setPackage(appContext.packageName)
+            val flags = PendingIntent.FLAG_UPDATE_CURRENT or
+                (if (Build.VERSION.SDK_INT >= 31) PendingIntent.FLAG_MUTABLE else 0)
+            session.commit(PendingIntent.getBroadcast(appContext, sessionId, statusIntent, flags).intentSender)
+        } finally {
+            session.close()
         }
     }
 }

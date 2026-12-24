@@ -40,8 +40,10 @@ import com.rustym.mobile.data.Track
 import com.rustym.mobile.data.SpotifyImport
 import com.rustym.mobile.data.toMediaItem
 import com.rustym.mobile.data.toTrack
+import com.rustym.mobile.data.thumbnailFor
 import com.rustym.mobile.playback.PlaybackService
 import com.rustym.mobile.playback.AudioCache
+import com.rustym.mobile.playback.QueueSession
 import androidx.palette.graphics.Palette as AndroidPalette
 import android.graphics.BitmapFactory
 import androidx.compose.ui.graphics.Color
@@ -102,11 +104,17 @@ private fun pickTrendingQuery(): String = TrendingQueryPool.random()
 class PlayerVM(app: Application) : AndroidViewModel(app) {
     private val library = Library(app)
     private val libraryPrefs = app.getSharedPreferences("library", android.content.Context.MODE_PRIVATE)
-    private val favoritesListener = android.content.SharedPreferences.OnSharedPreferenceChangeListener { _, key ->
-        if (key == "favorites") favorites = library.favorites()
+    private val libraryListener = android.content.SharedPreferences.OnSharedPreferenceChangeListener { _, key ->
+        when (key) {
+            // The playback service writes favourites, recent and stats, also while the app is closed.
+            "favorites" -> favorites = library.favorites()
+            "recent" -> recent = library.recent()
+        }
     }
     private var controller: MediaController? = null
-    private var pending: (() -> Unit)? = null
+    private var cleared = false
+    // Actions queued while the MediaController is still connecting; all run in order.
+    private val pending = ArrayList<() -> Unit>()
 
     var current by mutableStateOf<Track?>(null); private set
     var isPlaying by mutableStateOf(false); private set
@@ -132,10 +140,18 @@ class PlayerVM(app: Application) : AndroidViewModel(app) {
         .build()
     private val noLyricsMarker = "__RUSTYM_NO_SYNCED_LYRICS__"
     var crossfadeSeconds by mutableIntStateOf(0); private set
+    private var crossfadeJob: Job? = null
+    private var fadeBaseVolume: Float? = null
     private var sleepJob: Job? = null
     private val settings = app.getSharedPreferences("rustym_settings", android.content.Context.MODE_PRIVATE)
     private val lyricsPrefs = app.getSharedPreferences("rustym_lyrics", android.content.Context.MODE_PRIVATE)
     private val statsPrefs = app.getSharedPreferences("rustym_stats", android.content.Context.MODE_PRIVATE)
+    private val statsListener = android.content.SharedPreferences.OnSharedPreferenceChangeListener { _, key ->
+        when (key) {
+            "play_counts" -> loadStatsFromPrefs()
+            "listening_ms" -> totalListeningMs = statsPrefs.getLong("listening_ms", 0L)
+        }
+    }
 
     /** Lyrics on/off: when off, nothing is fetched or shown on the Now Playing screen. */
     var lyricsEnabled by mutableStateOf(settings.getBoolean("lyrics_enabled", true)); private set
@@ -161,10 +177,6 @@ class PlayerVM(app: Application) : AndroidViewModel(app) {
     /** Autoplay keeps extending the queue from YouTube's radio when it runs low. */
     var autoplay by mutableStateOf(settings.getBoolean("autoplay", true)); private set
     var radioSource by mutableStateOf<String?>(null); private set
-    private var queueSourceId: String? = null
-    private var autoplaySeed: String? = null
-    private var autoplayRound: String? = null
-    private var autoplayBusy = false
 
     // ---- Google account / YouTube Music library ----
     var account by mutableStateOf<Account?>(null); private set
@@ -193,30 +205,21 @@ class PlayerVM(app: Application) : AndroidViewModel(app) {
         }
 
         override fun onMediaItemTransition(mediaItem: MediaItem?, reason: Int) {
-            mediaItem?.let {
-                val track = it.toTrack()
-                recent = library.addRecent(track)
-                recordTrackPlayed(track)
-                loadArtworkAccent(track.thumb)
-                maybeExtendSmartQueue(track)
-            }
+            // Recent, stats, autoplay and listening time are handled by PlaybackService,
+            // so they keep working after the app is swiped away. Only the cover colour is UI work.
+            mediaItem?.let { loadArtworkAccent(it.toTrack().thumb) }
         }
 
         override fun onPlayerError(error: PlaybackException) {
-            message = "Couldn't play that track - skipping"
-        }
-
-        override fun onPlaybackStateChanged(playbackState: Int) {
-            // Media3 stops at the end of a finite timeline. Limusic's autoplay fetches the next
-            // radio page here and resumes; the early top-up below normally prevents ever reaching it.
-            if (playbackState == Player.STATE_ENDED && autoplay && repeatMode != Player.REPEAT_MODE_ONE) {
-                current?.let { extendQueue(it, force = true) }
-            }
+            // Online songs are retried by PlaybackService before they are skipped.
+            message = if (current?.isLocal == true) "Couldn't play that track - skipping"
+                else "Slow connection - retrying…"
         }
     }
 
     init {
-        libraryPrefs.registerOnSharedPreferenceChangeListener(favoritesListener)
+        libraryPrefs.registerOnSharedPreferenceChangeListener(libraryListener)
+        statsPrefs.registerOnSharedPreferenceChangeListener(statsListener)
         // The session loads off-thread; this may fire during startup or a moment later.
         Auth.onReady {
             if (Auth.loggedIn) {
@@ -237,42 +240,57 @@ class PlayerVM(app: Application) : AndroidViewModel(app) {
             // home exactly once for this app open.
             loadHome()
         }
-        playbackSpeed = settings.getFloat("playback_speed", 1f)
+        playbackSpeed = settings.getFloat("playback_speed", 1f).coerceIn(0.75f, 2f)
         crossfadeSeconds = settings.getInt("crossfade_seconds", 0)
-        runCatching {
-            val saved = JSONArray(statsPrefs.getString("play_counts", "[]"))
-            for (i in 0 until saved.length()) {
-                val item = saved.getJSONObject(i)
-                val id = item.getString("id")
-                playCounts[id] = item.optInt("count")
-                if (item.has("title")) {
-                    statsTracks[id] = Track(id, item.optString("title"), item.optString("artist"), item.optString("thumb"), item.optLong("dur"), item.optString("local"))
+        // Restore the sleep timer state; the playback service owns the real timer.
+        sleepTimerMinutes = settings.getInt("sleep_minutes", 0)
+        if (sleepTimerMinutes > 0) {
+            val left = settings.getLong("sleep_until_ms", 0L) - System.currentTimeMillis()
+            if (left > 0) {
+                sleepJob = viewModelScope.launch {
+                    delay(left)
+                    sleepTimerMinutes = 0
+                    settings.edit().remove("sleep_minutes").apply()
                 }
-            }
-            val known = (recent + queue + listOfNotNull(current)).associateBy { it.id }
-            statsTracks.putAll(known)
-            refreshTopPlayed()
-        }
-        viewModelScope.launch {
-            while (true) {
-                delay(15_000)
-                if (isPlaying) {
-                    totalListeningMs += 15_000L
-                    statsPrefs.edit().putLong("listening_ms", totalListeningMs).apply()
-                }
+            } else {
+                sleepTimerMinutes = 0
+                settings.edit().remove("sleep_minutes").remove("sleep_until_ms").apply()
             }
         }
+        loadStatsFromPrefs()
+        connectController()
+    }
+
+    /** Connects (or reconnects) the MediaController to the playback service. */
+    private fun connectController() {
+        if (cleared) return
         val ctx = getApplication<Application>()
         val token = SessionToken(ctx, ComponentName(ctx, PlaybackService::class.java))
-        val future = MediaController.Builder(ctx, token).buildAsync()
+        val future = MediaController.Builder(ctx, token)
+            .setListener(object : MediaController.Listener {
+                override fun onDisconnected(controller: MediaController) {
+                    // Releasing the controller in onCleared also lands here; ignore that.
+                    if (cleared || this@PlayerVM.controller !== controller) return
+                    this@PlayerVM.controller = null
+                    message = "Playback service restarted - reconnecting"
+                    // Give a stopped service a moment to come back before connecting again.
+                    viewModelScope.launch {
+                        delay(500)
+                        connectController()
+                    }
+                }
+            })
+            .buildAsync()
         future.addListener({
             val c = runCatching { future.get() }.getOrNull() ?: return@addListener
+            if (cleared) { c.release(); return@addListener }
             controller = c
             c.addListener(listener)
             c.setPlaybackSpeed(playbackSpeed)
             refresh(rebuildQueue = true)
-            pending?.invoke()
-            pending = null
+            val queued = pending.toList()
+            pending.clear()
+            queued.forEach { it() }
         }, ContextCompat.getMainExecutor(ctx))
     }
 
@@ -294,19 +312,25 @@ class PlayerVM(app: Application) : AndroidViewModel(app) {
         if (rebuildQueue) queue = (0 until c.mediaItemCount).map { c.getMediaItemAt(it).toTrack() }
     }
 
-    private fun recordTrackPlayed(track: Track) {
-        statsTracks[track.id] = track
-        playCounts[track.id] = (playCounts[track.id] ?: 0) + 1
-        val saved = JSONArray()
-        playCounts.forEach { (id, count) ->
-            val item = statsTracks[id]
-            saved.put(JSONObject().put("id", id).put("count", count)
-                .put("title", item?.title.orEmpty()).put("artist", item?.artist.orEmpty())
-                .put("thumb", item?.thumb.orEmpty()).put("dur", item?.durationSec ?: 0L)
-                .put("local", item?.local.orEmpty()))
+    /** Read play counts and listening time from storage (updated by the playback service). */
+    private fun loadStatsFromPrefs() {
+        runCatching {
+            playCounts.clear()
+            statsTracks.clear()
+            val saved = JSONArray(statsPrefs.getString("play_counts", "[]"))
+            for (i in 0 until saved.length()) {
+                val item = saved.getJSONObject(i)
+                val id = item.getString("id")
+                playCounts[id] = item.optInt("count")
+                if (item.has("title")) {
+                    statsTracks[id] = Track(id, item.optString("title"), item.optString("artist"), item.optString("thumb"), item.optLong("dur"), item.optString("local"))
+                }
+            }
+            val known = (recent + queue + listOfNotNull(current)).associateBy { it.id }
+            statsTracks.putAll(known)
+            refreshTopPlayed()
         }
-        statsPrefs.edit().putString("play_counts", saved.toString()).apply()
-        refreshTopPlayed()
+        totalListeningMs = statsPrefs.getLong("listening_ms", 0L)
     }
 
     private fun refreshTopPlayed() {
@@ -317,71 +341,10 @@ class PlayerVM(app: Application) : AndroidViewModel(app) {
         }
     }
 
-    /**
-     * Limusic-style autoplay: top the queue up while a few songs remain, and again at a true end.
-     * The radio seed drifts to the playing song for a single-song queue, or uses the playlist's
-     * RDAMPL seed when the queue came from a playlist/album.
-     */
-    private fun maybeExtendSmartQueue(track: Track) {
-        val c = controller ?: return
-        if (!autoplay || track.isLocal || autoplayBusy) return
-        if (c.mediaItemCount - c.currentMediaItemIndex > Recommendations.AUTOPLAY_LOOKAHEAD) return
-        extendQueue(track)
-    }
-
-    private fun extendQueue(track: Track, force: Boolean = false) {
-        val c = controller ?: return
-        if (!autoplay || track.isLocal || autoplayBusy) return
-        val round = "${track.id}:${c.mediaItemCount}:${if (force) "end" else "near"}"
-        if (!force && autoplayRound == round) return
-        autoplayRound = round
-        autoplayBusy = true
-        viewModelScope.launch {
-            try {
-                val existing = (0 until c.mediaItemCount).map { c.getMediaItemAt(it).mediaId }.toSet()
-                val seedTrack = track.copy(id = track.id)
-                val fresh = withContext(Dispatchers.IO) {
-                    val playlistSeed = autoplaySeed?.takeIf { it.startsWith("RDAMPL") }
-                    if (playlistSeed != null && queueSourceId != null) {
-                        runCatching { Ytm.playlistRadio(queueSourceId!!) }
-                            .getOrDefault(emptyList())
-                            .ifEmpty { Recommendations.forQueue(seedTrack, existing, QueueRules.AUTOPLAY_BATCH) }
-                    } else {
-                        Recommendations.forQueue(seedTrack, existing, QueueRules.AUTOPLAY_BATCH)
-                    }
-                }
-                val active = controller ?: return@launch
-                // A new play() while the radio was loading owns the timeline now; don't append to it.
-                if (!force && active.currentMediaItem?.mediaId != track.id) return@launch
-                val base = (0 until active.mediaItemCount).map { active.getMediaItemAt(it).toTrack() }
-                val (merged, added) = QueueRules.absorbAutoplay(base, fresh)
-                if (added > 0) {
-                    val additions = merged.takeLast(added).map { it.copy(autoplay = true).toMediaItem() }
-                    active.addMediaItems(additions)
-                    queue = merged
-                    message = "Added $added more songs from ${radioSource ?: "radio"}"
-                    if (force && active.playbackState == Player.STATE_ENDED) {
-                        active.prepare()
-                        active.play()
-                    }
-                    prefetchTracks(merged.takeLast(added))
-                } else if (force && !track.isLocal) {
-                    // A dead radio should not leave the player stuck on a silent ended state.
-                    message = "Autoplay found no more songs"
-                }
-            } finally {
-                autoplayBusy = false
-            }
-        }
-    }
-
     fun updateAutoplay(enabled: Boolean) {
         autoplay = enabled
         settings.edit().putBoolean("autoplay", enabled).apply()
-        if (!enabled) {
-            autoplayRound = null
-            message = "Autoplay off - the queue will stop when it ends"
-        }
+        message = if (enabled) "Autoplay on" else "Autoplay off - the queue will stop when it ends"
     }
 
     /** Start a radio from any track, like Limusic's "start radio" action. */
@@ -413,12 +376,19 @@ class PlayerVM(app: Application) : AndroidViewModel(app) {
         if (!url.isNullOrBlank()) loadArtworkAccent(url)
     }
 
+    // Colour of each cover URL, kept in memory so replaying a song does not download its cover again.
+    private val artworkColors = HashMap<String, Int>()
+    private var accentRequestUrl: String? = null
+
     private fun loadArtworkAccent(url: String) {
         if (url.isBlank()) return
+        artworkColors[url]?.let { ThemeStore.applyArtworkAccent(Color(it)); return }
+        accentRequestUrl = url
+        val fetchUrl = url.thumbnailFor(240)
         viewModelScope.launch {
             val color = withContext(Dispatchers.IO) {
                 runCatching {
-                    val connection = URL(url).openConnection().apply {
+                    val connection = URL(fetchUrl).openConnection().apply {
                         connectTimeout = 5000
                         readTimeout = 5000
                     }
@@ -443,7 +413,11 @@ class PlayerVM(app: Application) : AndroidViewModel(app) {
                     }
                 }.getOrNull()
             }
-            if (color != null) ThemeStore.applyArtworkAccent(Color(color))
+            if (color != null && accentRequestUrl == url) {
+                if (artworkColors.size > 64) artworkColors.clear()
+                artworkColors[url] = color
+                ThemeStore.applyArtworkAccent(Color(color))
+            }
         }
     }
 
@@ -456,14 +430,12 @@ class PlayerVM(app: Application) : AndroidViewModel(app) {
         sourceId: String? = null,
         sourceName: String? = null,
     ) {
-        // A new queue starts a new autoplay epoch; Limusic keeps the source id so playlist radio
-        // can continue the queue without drifting to whichever song happens to be playing.
-        queueSourceId = sourceId
+        // The service needs the queue source for autoplay after the app is closed.
+        QueueSession.sourceId = sourceId
+        QueueSession.sourceName = sourceName
         radioSource = sourceName
-        autoplaySeed = sourceId?.let(QueueRules::radioSeedFor)
-        autoplayRound = null
-        // Warm the next seven tracks immediately; the service also maintains this window as the queue moves.
-        prefetchTracks(tracks.drop((index + 1).coerceAtMost(tracks.size)).take(7))
+        // No background downloads here: PlaybackService prefetches the next song only
+        // after the current one is playing, so slow links are not split with prefetching.
         val go = {
             controller?.run {
                 setMediaItems(tracks.map { it.toMediaItem() }, index, 0L)
@@ -472,7 +444,7 @@ class PlayerVM(app: Application) : AndroidViewModel(app) {
             }
             Unit
         }
-        if (controller == null) pending = go else go()
+        if (controller == null) pending.add(go) else go()
     }
 
     fun playOne(t: Track) = play(listOf(t), 0)
@@ -492,7 +464,7 @@ class PlayerVM(app: Application) : AndroidViewModel(app) {
 
     private fun insertManual(t: Track, next: Boolean) {
         val c = controller
-        if (c == null) { pending = { insertManual(t, next) }; return }
+        if (c == null) { pending.add { insertManual(t, next) }; return }
         val current = c.currentMediaItemIndex
         val base = (0 until c.mediaItemCount).map { c.getMediaItemAt(it).toTrack() }
         val duplicates = QueueRules.duplicateInsertIndices(base, current, t.id)
@@ -511,7 +483,6 @@ class PlayerVM(app: Application) : AndroidViewModel(app) {
         ).toMediaItem()))
         queue = (0 until c.mediaItemCount).map { c.getMediaItemAt(it).toTrack() }
         queueIndex = c.currentMediaItemIndex
-        prefetchTracks(listOf(t))
         message = if (next) "Playing next: ${t.title}" else "Added to queue"
     }
 
@@ -564,47 +535,89 @@ class PlayerVM(app: Application) : AndroidViewModel(app) {
         }
     }
 
+    /** Put the volume back to the level before a fade, if a fade was running. */
+    private fun restoreFadeVolume(c: MediaController) {
+        crossfadeJob?.cancel()
+        crossfadeJob = null
+        fadeBaseVolume?.let { c.volume = it; playerVolume = it }
+        fadeBaseVolume = null
+    }
+
     fun next() {
         val c = controller ?: return
         if (crossfadeSeconds <= 0 || !c.isPlaying || !c.hasNextMediaItem()) {
+            restoreFadeVolume(c)
             c.seekToNextMediaItem()
             return
         }
-        viewModelScope.launch {
-            val original = c.volume
+        // A new fade cancels the old one and keeps the original level as its base.
+        val base = fadeBaseVolume ?: if (playerVolume >= 0f) playerVolume else c.volume
+        crossfadeJob?.cancel()
+        fadeBaseVolume = base
+        crossfadeJob = viewModelScope.launch {
             val steps = 8
             repeat(steps) { i ->
-                c.volume = original * (1f - (i + 1f) / steps)
+                c.volume = base * (1f - (i + 1f) / steps)
                 delay((crossfadeSeconds * 1000L / (steps * 2)).coerceAtLeast(20L))
             }
             c.seekToNextMediaItem()
             repeat(steps) { i ->
-                c.volume = original * ((i + 1f) / steps)
+                c.volume = base * ((i + 1f) / steps)
                 delay((crossfadeSeconds * 1000L / (steps * 2)).coerceAtLeast(20L))
             }
-            c.volume = original
+            c.volume = base
+            playerVolume = base
+            fadeBaseVolume = null
+            crossfadeJob = null
         }
     }
 
     fun updatePlaybackSpeed(speed: Float) {
-        playbackSpeed = speed.coerceIn(0.5f, 2f)
+        playbackSpeed = speed.coerceIn(0.75f, 2f)
         settings.edit().putFloat("playback_speed", playbackSpeed).apply()
         controller?.setPlaybackSpeed(playbackSpeed)
     }
 
+    /** Update the slider value while dragging; saved by [saveCrossfade] when the drag ends. */
     fun setCrossfade(seconds: Int) {
         crossfadeSeconds = seconds.coerceIn(0, 8)
+    }
+
+    fun saveCrossfade() {
         settings.edit().putInt("crossfade_seconds", crossfadeSeconds).apply()
+    }
+
+    private fun sendSleepTimer(minutes: Int) {
+        val c = controller
+        if (c == null) {
+            pending.add { sendSleepTimer(minutes) }
+            return
+        }
+        val args = android.os.Bundle().apply { putInt("minutes", minutes) }
+        runCatching {
+            c.sendCustomCommand(
+                androidx.media3.session.SessionCommand(
+                    "com.rustym.mobile.action.SLEEP_TIMER",
+                    android.os.Bundle.EMPTY,
+                ),
+                args,
+            )
+        }
     }
 
     fun setSleepTimer(minutes: Int) {
         sleepJob?.cancel()
-        sleepTimerMinutes = minutes.coerceAtLeast(0)
-        if (sleepTimerMinutes > 0) {
+        val mins = minutes.coerceAtLeast(0)
+        sleepTimerMinutes = mins
+        settings.edit().putInt("sleep_minutes", mins).apply()
+        // The service does the actual pause so the timer keeps working when the app is closed.
+        sendSleepTimer(mins)
+        if (mins > 0) {
+            // Keeps the Settings chips in sync while the app is open.
             sleepJob = viewModelScope.launch {
-                delay(sleepTimerMinutes * 60_000L)
-                controller?.pause()
+                delay(mins * 60_000L)
                 sleepTimerMinutes = 0
+                settings.edit().remove("sleep_minutes").apply()
             }
         }
     }
@@ -620,17 +633,21 @@ class PlayerVM(app: Application) : AndroidViewModel(app) {
     fun clearLyricsCache() {
         lyricsJob?.cancel()
         lyricsPrefs.edit().clear().apply()
-        lyricsText = ""
+        lyricsLoading = false
         lyricsSource = ""
-        lyricsNotFound = false
-        current?.let { loadLyrics(it) }
+        // Keep the lyrics on screen in memory, but do not fetch or write them again right away.
+        lyricsNotFound = lyricsText.isBlank()
     }
 
     /** How many lyrics are cached on this device and roughly how much space they use. */
     fun lyricsStats(): Pair<Int, Long> {
-        val all = lyricsPrefs.all
-        val bytes = all.entries.sumOf { (it.key.toByteArray().size + ((it.value as? String)?.toByteArray()?.size ?: 0)).toLong() }
-        return all.size to bytes
+        // "No lyrics" markers are not saved lyrics, so leave them out of the count and size.
+        val cached = lyricsPrefs.all.filterValues { value ->
+            val text = value as? String
+            !text.isNullOrBlank() && text != noLyricsMarker
+        }
+        val bytes = cached.entries.sumOf { (it.key.toByteArray().size + ((it.value as? String)?.toByteArray()?.size ?: 0)).toLong() }
+        return cached.size to bytes
     }
 
     /** Erase per-song play counts and total listening time. */
@@ -644,9 +661,13 @@ class PlayerVM(app: Application) : AndroidViewModel(app) {
     }
 
     fun saveLyrics(text: String) {
-        lyricsText = text
-        lyricsNotFound = text.isBlank()
-        current?.let { lyricsPrefs.edit().putString(it.id, text).apply() }
+        val blank = text.isBlank()
+        lyricsText = if (blank) "" else text
+        lyricsNotFound = blank
+        current?.let {
+            // An empty edit is saved as a "no lyrics" marker so the app does not fetch it again.
+            lyricsPrefs.edit().putString(it.id, if (blank) noLyricsMarker else text).apply()
+        }
     }
 
     /** Lyrics are normalized to LRC where possible so every source shares one renderer. */
@@ -665,7 +686,10 @@ class PlayerVM(app: Application) : AndroidViewModel(app) {
         val requestedTrackId = track.id
         lyricsJob = viewModelScope.launch {
             val result = withContext(Dispatchers.IO) {
-                var completed = false
+                // True while every provider could be reached (no network / server error).
+                // The "no lyrics" marker is stored only then, so a temporary outage does
+                // not stop future lyric loads for this song.
+                var completed = true
                 var best: Pair<String, String>? = null
                 fun accept(source: String, text: String?, format: String = "lrc") {
                     val value = text?.trim().orEmpty()
@@ -679,13 +703,19 @@ class PlayerVM(app: Application) : AndroidViewModel(app) {
                         best = normalized to source
                     }
                 }
-                fun request(url: HttpUrl): JSONObject? = runCatching {
+                fun request(url: HttpUrl): JSONObject? = try {
                     val req = Request.Builder().url(url).header("User-Agent", "Rustym Android/2.1 (lyrics)").get().build()
                     lyricsHttp.newCall(req).execute().use { response ->
-                        if (response.isSuccessful || response.code == 404) completed = true
-                        if (response.isSuccessful) JSONObject(response.body?.string().orEmpty()) else null
+                        if (response.isSuccessful) JSONObject(response.body?.string().orEmpty())
+                        else {
+                            if (response.code != 404) completed = false
+                            null
+                        }
                     }
-                }.getOrNull()
+                } catch (e: Exception) {
+                    completed = false
+                    null
+                }
 
                 // 1. Unison community catalogue: exact YouTube video ID, no key required.
                 request(HttpUrl.Builder().scheme("https").host("unison.betterlyrics.org").addPathSegment("lyrics")
@@ -857,8 +887,9 @@ class PlayerVM(app: Application) : AndroidViewModel(app) {
     /** Nudge the player volume by [delta] (0..1 span) and return the new volume. */
     fun nudgeVolume(delta: Float): Float {
         val c = controller ?: return 0f
-        if (playerVolume < 0f) playerVolume = c.volume
-        playerVolume = (playerVolume + delta).coerceIn(0f, 1f)
+        // A manual change during a fade stops the fade and becomes the new base level.
+        if (fadeBaseVolume != null) restoreFadeVolume(c)
+        playerVolume = (c.volume + delta).coerceIn(0f, 1f)
         c.volume = playerVolume
         return playerVolume
     }
@@ -932,6 +963,8 @@ class PlayerVM(app: Application) : AndroidViewModel(app) {
         playlists = null; openedPlaylist = null; openedTracks = null; ytError = null
         message = "Signed in as ${a.name}"
         loadLiked(force = true)
+        // Reload Home so the signed-in YouTube Music shelves replace the signed-out picks.
+        refreshHome()
     }
 
     fun signOut() {
@@ -939,6 +972,8 @@ class PlayerVM(app: Application) : AndroidViewModel(app) {
         runCatching { CookieManager.getInstance().removeAllCookies(null) }
         account = null
         liked = null; playlists = null; openedPlaylist = null; openedTracks = null; ytError = null
+        // Remove the cached YouTube Music likes; keep the songs stored on this phone.
+        favorites = library.replaceFavorites(favorites.filter { it.isLocal })
     }
 
     // ---- Home ----
@@ -972,14 +1007,28 @@ class PlayerVM(app: Application) : AndroidViewModel(app) {
                 runCatching {
                     if (Auth.loggedIn) {
                         val res = Ytm.home().filter { it.tracks.isNotEmpty() }
-                        val quick = res.firstOrNull { it.title.contains("Quick", ignoreCase = true) } ?: res.firstOrNull()
-                        val quickTracks = quick?.tracks.orEmpty().shuffled().take(20)
-                        val quickIds = quickTracks.map { it.id }.toSet()
-                        val rest = res.filterNot { it === quick }.shuffled()
-                        Pair(
-                            quickTracks,
-                            Recommendations.dedupeShelves(rest, excludeIds = quickIds, maxShelves = 5, perShelf = 12),
-                        )
+                        // Mood chips work when signed in too: search that mood on YouTube Music.
+                        val moodQuery = if (mood == "All") null else pickMoodQueries(mood, 1).firstOrNull()
+                        val moodTracks = if (moodQuery == null) emptyList() else {
+                            runCatching { Ytm.search(moodQuery) }.getOrDefault(emptyList())
+                                .distinctBy { it.id }.shuffled().take(24)
+                        }
+                        if (moodTracks.isNotEmpty()) {
+                            val quickIds = moodTracks.map { it.id }.toSet()
+                            Pair(
+                                moodTracks,
+                                Recommendations.dedupeShelves(res.shuffled(), excludeIds = quickIds, maxShelves = 5, perShelf = 12),
+                            )
+                        } else {
+                            val quick = res.firstOrNull { it.title.contains("Quick", ignoreCase = true) } ?: res.firstOrNull()
+                            val quickTracks = quick?.tracks.orEmpty().shuffled().take(20)
+                            val quickIds = quickTracks.map { it.id }.toSet()
+                            val rest = res.filterNot { it === quick }.shuffled()
+                            Pair(
+                                quickTracks,
+                                Recommendations.dedupeShelves(rest, excludeIds = quickIds, maxShelves = 5, perShelf = 12),
+                            )
+                        }
                     } else {
                         val queries = pickMoodQueries(mood, 3)
                         val results = coroutineScope {
@@ -1056,22 +1105,29 @@ class PlayerVM(app: Application) : AndroidViewModel(app) {
         }
     }
 
+    private var ytActive = 0
+
     private fun <T> loadYt(block: () -> T, onOk: (T) -> Unit) {
+        ytActive++
         ytLoading = true
         ytError = null
         viewModelScope.launch {
-            runCatching { withContext(Dispatchers.IO) { block() } }
-                .onSuccess(onOk)
-                .onFailure {
-                    ytError = it.message ?: "Couldn't load your library"
-                    if (ytError.orEmpty().contains("sign in again")) signOut()
-                }
-            ytLoading = false
+            try {
+                runCatching { withContext(Dispatchers.IO) { block() } }
+                    .onSuccess(onOk)
+                    .onFailure {
+                        ytError = it.message ?: "Couldn't load your library"
+                        if (ytError.orEmpty().contains("sign in again")) signOut()
+                    }
+            } finally {
+                ytActive = (ytActive - 1).coerceAtLeast(0)
+                ytLoading = ytActive > 0
+            }
         }
     }
 
     fun loadLiked(force: Boolean = false) {
-        if (account == null || ytLoading || (liked != null && !force)) return
+        if (account == null || (liked != null && !force)) return
         loadYt({
             var remote = Ytm.liked()
             // One-time migration: older Rustym versions stored online hearts only on-device.
@@ -1094,12 +1150,11 @@ class PlayerVM(app: Application) : AndroidViewModel(app) {
     }
 
     fun loadPlaylists(force: Boolean = false) {
-        if (account == null || ytLoading || (playlists != null && !force)) return
+        if (account == null || (playlists != null && !force)) return
         loadYt({ Ytm.libraryPlaylists() }) { playlists = it }
     }
 
     fun openPlaylist(p: PlaylistCard) {
-        if (ytLoading) return
         openedPlaylist = p
         openedTracks = null
         loadYt({ Ytm.playlistTracks(p.browseId) }) { openedTracks = it }
@@ -1167,7 +1222,35 @@ class PlayerVM(app: Application) : AndroidViewModel(app) {
                         async(Dispatchers.IO) {
                             permits.withPermit {
                                 val found = runCatching {
-                                    Yt.search("${t.title} ${t.artists}").firstOrNull()
+                                    val candidates = Yt.search("${t.title} ${t.artists}").distinctBy { it.id }.take(8)
+                                    val wantedTitle = t.title.trim().lowercase()
+                                    val wantedArtists = t.artists.lowercase().split(",").map { it.trim() }.filter { it.isNotEmpty() }
+                                    val wantedSec = t.durationMs / 1000
+                                    fun score(c: Track): Int {
+                                        var s = 0
+                                        val title = c.title.lowercase()
+                                        if (title == wantedTitle) s += 100
+                                        else if (title.contains(wantedTitle) || wantedTitle.contains(title)) s += 60
+                                        else {
+                                            val words = wantedTitle.split(" ").filter { it.length > 2 }
+                                            s += words.count { title.contains(it) } * 15
+                                        }
+                                        val artist = c.artist.lowercase()
+                                        if (artist.isNotBlank() && wantedArtists.any { a -> artist.contains(a) || a.contains(artist) }) s += 50
+                                        if (wantedSec in 10..3600 && c.durationSec in 10..3600) {
+                                            val diff = kotlin.math.abs(c.durationSec - wantedSec)
+                                            s += when {
+                                                diff <= 3 -> 60
+                                                diff <= 10 -> 30
+                                                diff > 45 -> -40
+                                                else -> 0
+                                            }
+                                        }
+                                        return s
+                                    }
+                                    // Only accept a close match, so a same-name cover is not picked.
+                                    val best = candidates.maxByOrNull { score(it) }
+                                    if (best != null && score(best) >= 40) best else null
                                 }.getOrNull()
                                 importProgress = "Matching ${done.incrementAndGet()}/$total - ${t.title.take(28)}…"
                                 found
@@ -1180,9 +1263,17 @@ class PlayerVM(app: Application) : AndroidViewModel(app) {
                 if (tracks.isEmpty()) {
                     message = "Couldn't match any songs from that playlist - try another."
                 } else {
-                    library.saveLocalPlaylist(sp.name, tracks)
+                    // Never overwrite an existing playlist with the same name.
+                    val existingNames = library.localPlaylists().map { it.first }.toSet()
+                    var name = sp.name
+                    if (name in existingNames) {
+                        var n = 2
+                        while ("$name ($n)" in existingNames) n++
+                        name = "$name ($n)"
+                    }
+                    library.saveLocalPlaylist(name, tracks)
                     loadLocalPlaylists()
-                    message = "Imported ${tracks.size} of ${sp.tracks.size} songs from '${sp.name}'"
+                    message = "Imported ${tracks.size} of ${sp.tracks.size} songs from '$name'"
                 }
             } catch (e: IllegalArgumentException) {
                 importProgress = null
@@ -1195,6 +1286,10 @@ class PlayerVM(app: Application) : AndroidViewModel(app) {
     }
 
     override fun onCleared() {
+        cleared = true
+        crossfadeJob?.cancel()
+        libraryPrefs.unregisterOnSharedPreferenceChangeListener(libraryListener)
+        statsPrefs.unregisterOnSharedPreferenceChangeListener(statsListener)
         controller?.removeListener(listener)
         sleepJob?.cancel()
         controller?.release()

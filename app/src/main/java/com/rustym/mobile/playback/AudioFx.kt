@@ -80,11 +80,13 @@ object AudioFx {
         runCatching {
             bass = BassBoost(0, sessionId).apply {
                 if (strengthSupported) setStrength((bassPercent * 10).coerceIn(0, 1000).toShort())
+                enabled = bassPercent > 0
             }
         }
         runCatching {
             virtualizer = Virtualizer(0, sessionId).apply {
                 if (strengthSupported) setStrength((surroundPercent * 10).coerceIn(0, 1000).toShort())
+                enabled = surroundPercent > 0
             }
         }
     }
@@ -101,20 +103,36 @@ object AudioFx {
         if (band < gains.size) {
             gains[band] = levelMb
             bandGains = gains
-            prefs?.edit()?.putString("eq_gains", gains.joinToString(","))?.apply()
         }
     }
 
     fun setBass(percent: Int) {
         bassPercent = percent.coerceIn(0, 100)
-        runCatching { bass?.setStrength((bassPercent * 10).coerceIn(0, 1000).toShort()) }
-        prefs?.edit()?.putInt("bass", bassPercent)?.apply()
+        runCatching {
+            bass?.let { fx ->
+                if (fx.strengthSupported) fx.setStrength((bassPercent * 10).coerceIn(0, 1000).toShort())
+                fx.enabled = bassPercent > 0
+            }
+        }
     }
 
     fun setSurround(percent: Int) {
         surroundPercent = percent.coerceIn(0, 100)
-        runCatching { virtualizer?.setStrength((surroundPercent * 10).coerceIn(0, 1000).toShort()) }
-        prefs?.edit()?.putInt("surround", surroundPercent)?.apply()
+        runCatching {
+            virtualizer?.let { fx ->
+                if (fx.strengthSupported) fx.setStrength((surroundPercent * 10).coerceIn(0, 1000).toShort())
+                fx.enabled = surroundPercent > 0
+            }
+        }
+    }
+
+    /** Save the slider values once a drag ends (not on every tiny movement). */
+    fun persist() {
+        prefs?.edit()?.apply {
+            if (bandGains.isNotEmpty()) putString("eq_gains", bandGains.joinToString(","))
+            putInt("bass", bassPercent)
+            putInt("surround", surroundPercent)
+        }?.apply()
     }
 
     fun set8D(on: Boolean) {
@@ -131,7 +149,8 @@ object AudioFx {
     }
 
     fun release() {
+        // eightDActive mirrors the saved eightD setting and stays as is, so a
+        // restarted playback service keeps the 8D effect in its last state.
         releaseFx()
-        eightDActive = false
     }
 }

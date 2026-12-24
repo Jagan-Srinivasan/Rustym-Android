@@ -17,6 +17,7 @@ import androidx.media3.datasource.cache.CacheWriter
 import java.io.File
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.Semaphore
+import androidx.media3.exoplayer.DefaultLoadControl
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.DefaultRenderersFactory
 import androidx.media3.exoplayer.audio.AudioSink
@@ -28,14 +29,22 @@ import androidx.media3.session.SessionCommand
 import androidx.media3.session.SessionResult
 import androidx.media3.session.CommandButton
 import android.os.Bundle
+import android.os.Handler
+import android.os.Looper
 import com.google.common.util.concurrent.Futures
 import com.google.common.util.concurrent.ListenableFuture
 import com.rustym.mobile.R
 import com.rustym.mobile.data.Auth
 import com.rustym.mobile.data.Library
+import com.rustym.mobile.data.QueueRules
+import com.rustym.mobile.data.Recommendations
+import com.rustym.mobile.data.Ytm
+import com.rustym.mobile.data.toMediaItem
 import com.rustym.mobile.data.toTrack
 import com.rustym.mobile.data.Track
 import com.rustym.mobile.data.WATCH_URL
+import org.json.JSONArray
+import org.json.JSONObject
 import androidx.media3.session.MediaSessionService
 import com.rustym.mobile.data.Yt
 import java.io.IOException
@@ -43,6 +52,7 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 /** Shared disk cache used by playback and background prefetch. Cache keys are stable video IDs,
  * not expiring YouTube stream URLs. The LRU cap prevents the cache from filling the device. */
@@ -50,7 +60,8 @@ object AudioCache {
     @Volatile private var cache: Cache? = null
     @Volatile private var upstream: androidx.media3.datasource.DataSource.Factory? = null
     private val active = ConcurrentHashMap.newKeySet<String>()
-    private val downloadPermits = Semaphore(3)
+    // One background song download at a time, so playback always keeps the bandwidth it needs.
+    private val downloadPermits = Semaphore(1)
 
     fun initialize(context: android.content.Context, upstreamFactory: androidx.media3.datasource.DataSource.Factory) {
         if (cache != null) return
@@ -71,9 +82,13 @@ object AudioCache {
             .setCacheKeyFactory { spec -> spec.key ?: spec.uri.getQueryParameter("v") ?: spec.uri.toString() }
     }
 
+    /** True when at least one byte of [key] is on disk. (Media3 isCached needs the full length.) */
+    private fun hasCachedData(c: Cache, key: String): Boolean =
+        runCatching { c.getCachedLength(key, 0, C.LENGTH_UNSET) > 0L }.getOrDefault(false)
+
     fun prefetch(track: Track) {
         val c = cache ?: return
-        if (track.isLocal || c.isCached(track.id, 0, Long.MAX_VALUE) || !active.add(track.id)) return
+        if (track.isLocal || hasCachedData(c, track.id) || !active.add(track.id)) return
         var acquired = false
         try {
             downloadPermits.acquire()
@@ -89,7 +104,7 @@ object AudioCache {
         }
     }
 
-    fun isCached(track: Track): Boolean = !track.isLocal && (cache?.isCached(track.id, 0, Long.MAX_VALUE) == true)
+    fun isCached(track: Track): Boolean = !track.isLocal && (cache?.let { hasCachedData(it, track.id) } == true)
 
     /** Number of songs downloaded into the offline cache, for the storage page. */
     fun cachedSongs(): Int {
@@ -97,7 +112,7 @@ object AudioCache {
         return runCatching {
             var n = 0
             for (key in c.keys) {
-                if (runCatching { c.isCached(key, 0, Long.MAX_VALUE) }.getOrDefault(false)) n++
+                if (hasCachedData(c, key)) n++
             }
             n
         }.getOrDefault(0)
@@ -107,9 +122,11 @@ object AudioCache {
     fun cachedBytes(): Long = runCatching { cache?.cacheSpace ?: 0L }.getOrDefault(0L)
 
     /** Drop every downloaded song (LRU cache stays open, just emptied). */
-    fun clear() {
+    fun clear(keepKey: String? = null) {
         val c = cache ?: return
         for (key in c.keys) {
+            // Never remove the song that is playing right now.
+            if (key == keepKey) continue
             runCatching { c.removeResource(key) }
         }
     }
@@ -124,9 +141,32 @@ class PlaybackService : MediaSessionService() {
     companion object {
     private const val ACTION_TOGGLE_LIKE = "com.rustym.mobile.action.TOGGLE_LIKE"
     private const val ACTION_ROUTE_TO_DEVICE = "com.rustym.mobile.action.ROUTE_TO_DEVICE"
+    private const val ACTION_SLEEP_TIMER = "com.rustym.mobile.action.SLEEP_TIMER"
+    private const val MAX_ERROR_RETRIES = 4
 }
     private var session: MediaSession? = null
     private lateinit var library: Library
+    private val mainHandler = Handler(Looper.getMainLooper())
+    private var errorRetries = 0
+    private var retryRunnable: Runnable? = null
+    @Volatile private var autoplayBusy = false
+    @Volatile private var autoplayRound: String? = null
+    // Counts listening time every 15 s in the service, so it also counts with the app closed.
+    private val listeningTick = object : Runnable {
+        override fun run() {
+            val p = session?.player
+            if (p != null && p.isPlaying) {
+                val prefs = getSharedPreferences("rustym_stats", MODE_PRIVATE)
+                prefs.edit().putLong("listening_ms", prefs.getLong("listening_ms", 0L) + 15_000L).apply()
+            }
+            mainHandler.postDelayed(this, 15_000L)
+        }
+    }
+    private val sleepRunnable = Runnable {
+        session?.player?.let { if (it.isPlaying) it.pause() }
+        getSharedPreferences("rustym_settings", MODE_PRIVATE).edit()
+            .remove("sleep_until_ms").remove("sleep_minutes").apply()
+    }
     private val serviceScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val favoritesListener = android.content.SharedPreferences.OnSharedPreferenceChangeListener { _, key ->
         if (key == "favorites") refreshLikeButton()
@@ -150,8 +190,8 @@ class PlaybackService : MediaSessionService() {
         val http = DefaultHttpDataSource.Factory()
             .setUserAgent(Yt.USER_AGENT)
             .setAllowCrossProtocolRedirects(true)
-            .setConnectTimeoutMs(15_000)
-            .setReadTimeoutMs(20_000)
+            .setConnectTimeoutMs(20_000)
+            .setReadTimeoutMs(45_000)
 
         // Items carry a "youtube.com/watch?v=ID" placeholder; resolve it to a real stream URL just in time.
         val resolver = object : ResolvingDataSource.Resolver {
@@ -194,23 +234,73 @@ class PlaybackService : MediaSessionService() {
             )
             .setHandleAudioBecomingNoisy(true) // pause when headphones are unplugged
             .setWakeMode(C.WAKE_MODE_NETWORK)  // keep CPU + Wi-Fi awake while streaming with the screen off
+            .setLoadControl(
+                DefaultLoadControl.Builder()
+                    // Big forward buffer (up to 2 min) absorbs slow or unstable connections;
+                    // small start thresholds let a song begin after the first second of audio.
+                    .setBufferDurationsMs(30_000, 120_000, 1_000, 2_000)
+                    .setBackBuffer(30_000, true)
+                    .build()
+            )
             .build()
 
         // A track that cannot be played (removed, region-locked, expired link) must not stop the queue.
         player.addListener(object : Player.Listener {
             override fun onMediaItemTransition(mediaItem: androidx.media3.common.MediaItem?, reason: Int) {
+                errorRetries = 0
+                retryRunnable?.let { mainHandler.removeCallbacks(it) }
+                retryRunnable = null
+                mediaItem?.let { item ->
+                    runCatching { item.toTrack() }.getOrNull()?.let { track ->
+                        // History and play stats are saved here so they also work with the app closed.
+                        runCatching { library.addRecent(track) }
+                        recordTrackInStats(track)
+                    }
+                }
                 refreshLikeButton()
-                prefetchNext(player)
+                maybeExtendQueue(player)
                 updateWidget(player)
             }
             override fun onIsPlayingChanged(isPlaying: Boolean) {
+                if (isPlaying) {
+                    errorRetries = 0
+                    prefetchNext(player)
+                }
                 updateWidget(player)
+            }
+            override fun onPlaybackStateChanged(playbackState: Int) {
+                // Keep autoplay going at a true end of the queue, also with the app closed.
+                if (playbackState == Player.STATE_ENDED) maybeExtendQueue(player, force = true)
             }
             override fun onTimelineChanged(timeline: androidx.media3.common.Timeline, reason: Int) {
                 prefetchNext(player)
             }
             override fun onPlayerError(error: PlaybackException) {
-                if (player.hasNextMediaItem()) {
+                val item = player.currentMediaItem
+                val track = runCatching { item?.toTrack() }.getOrNull()
+                val canRetry = track != null && !track.isLocal &&
+                    isTransient(error) && errorRetries < MAX_ERROR_RETRIES
+                if (canRetry && item != null) {
+                    errorRetries++
+                    val mediaId = item.mediaId
+                    // Drop the cached stream URL so the retry resolves a fresh link.
+                    Yt.invalidateStream(mediaId)
+                    val waitMs = 1_000L * (1L shl (errorRetries - 1)) // 1, 2, 4, 8 s
+                    retryRunnable?.let { mainHandler.removeCallbacks(it) }
+                    val retry = Runnable {
+                        retryRunnable = null
+                        // Ignore the retry if the user moved to another song meanwhile.
+                        if (player.currentMediaItem?.mediaId != mediaId) return@Runnable
+                        player.prepare()
+                        player.play()
+                    }
+                    retryRunnable = retry
+                    mainHandler.postDelayed(retry, waitMs)
+                } else if (player.hasNextMediaItem()) {
+                    // A dead or unavailable track must not stop the queue.
+                    errorRetries = 0
+                    retryRunnable?.let { mainHandler.removeCallbacks(it) }
+                    retryRunnable = null
                     player.seekToNextMediaItem()
                     player.prepare()
                     player.play()
@@ -233,7 +323,8 @@ class PlaybackService : MediaSessionService() {
             ): MediaSession.ConnectionResult {
                 val commands = MediaSession.ConnectionResult.DEFAULT_SESSION_COMMANDS
                     .buildUpon().add(likeCommand)
-                    .add(SessionCommand(ACTION_ROUTE_TO_DEVICE, Bundle.EMPTY)).build()
+                    .add(SessionCommand(ACTION_ROUTE_TO_DEVICE, Bundle.EMPTY))
+                    .add(SessionCommand(ACTION_SLEEP_TIMER, Bundle.EMPTY)).build()
                 return MediaSession.ConnectionResult.AcceptedResultBuilder(session)
                     .setAvailableSessionCommands(commands)
                     .build()
@@ -263,6 +354,10 @@ class PlaybackService : MediaSessionService() {
                     }
                     return Futures.immediateFuture(SessionResult(SessionResult.RESULT_SUCCESS))
                 }
+                if (customCommand.customAction == ACTION_SLEEP_TIMER) {
+                    setSleepTimer(args.getInt("minutes", 0))
+                    return Futures.immediateFuture(SessionResult(SessionResult.RESULT_SUCCESS))
+                }
                 if (customCommand.customAction == ACTION_ROUTE_TO_DEVICE) {
                     // The audio sink lives on ExoPlayer, so routing requests come through the session.
                     val id = args.getInt("id", -1)
@@ -290,6 +385,16 @@ class PlaybackService : MediaSessionService() {
         session?.setCustomLayout(listOf(likeButton))
         refreshLikeButton()
         updateWidget(player)
+        mainHandler.postDelayed(listeningTick, 15_000L)
+
+        // Resume a sleep timer that was started before the service was recreated.
+        val prefs = getSharedPreferences("rustym_settings", MODE_PRIVATE)
+        val sleepUntil = prefs.getLong("sleep_until_ms", 0L)
+        if (sleepUntil > System.currentTimeMillis()) {
+            mainHandler.postDelayed(sleepRunnable, sleepUntil - System.currentTimeMillis())
+        } else if (sleepUntil != 0L) {
+            prefs.edit().remove("sleep_until_ms").remove("sleep_minutes").apply()
+        }
     }
 
     /** Paint the home-screen widget with the current song / play state. */
@@ -300,6 +405,104 @@ class PlaybackService : MediaSessionService() {
         val playing = runCatching { player.isPlaying }.getOrDefault(false)
         serviceScope.launch {
             PlayerWidget.update(this@PlaybackService, track, playing)
+        }
+    }
+
+    /** Save one played song into the play-count statistics file. */
+    private fun recordTrackInStats(track: Track) {
+        runCatching {
+            val prefs = getSharedPreferences("rustym_stats", MODE_PRIVATE)
+            val saved = JSONArray(prefs.getString("play_counts", "[]"))
+            val counts = LinkedHashMap<String, Int>()
+            val tracks = HashMap<String, Track>()
+            for (i in 0 until saved.length()) {
+                val item = saved.getJSONObject(i)
+                val id = item.getString("id")
+                counts[id] = item.optInt("count")
+                if (item.has("title")) {
+                    tracks[id] = Track(id, item.optString("title"), item.optString("artist"), item.optString("thumb"), item.optLong("dur"), item.optString("local"))
+                }
+            }
+            tracks[track.id] = track
+            counts[track.id] = (counts[track.id] ?: 0) + 1
+            val out = JSONArray()
+            counts.forEach { (id, count) ->
+                val t = tracks[id]
+                out.put(JSONObject().put("id", id).put("count", count)
+                    .put("title", t?.title.orEmpty()).put("artist", t?.artist.orEmpty())
+                    .put("thumb", t?.thumb.orEmpty()).put("dur", t?.durationSec ?: 0L)
+                    .put("local", t?.local.orEmpty()))
+            }
+            prefs.edit().putString("play_counts", out.toString()).apply()
+        }
+    }
+
+    /**
+     * Keeps the queue going from YouTube radio. This runs in the service so autoplay
+     * works even after the app is swiped away. Player calls stay on the main thread.
+     */
+    private fun maybeExtendQueue(player: Player, force: Boolean = false) {
+        val track = runCatching { player.currentMediaItem?.toTrack() }.getOrNull() ?: return
+        if (track.isLocal || track.id.isBlank()) return
+        val autoplayOn = getSharedPreferences("rustym_settings", MODE_PRIVATE).getBoolean("autoplay", true)
+        if (!autoplayOn || autoplayBusy) return
+        if (!force && player.mediaItemCount - player.currentMediaItemIndex > Recommendations.AUTOPLAY_LOOKAHEAD) return
+        val round = "${track.id}:${player.mediaItemCount}:${if (force) "end" else "near"}"
+        if (!force && autoplayRound == round) return
+        autoplayRound = round
+        autoplayBusy = true
+        serviceScope.launch {
+            try {
+                val existingIds = withContext(Dispatchers.Main) {
+                    (0 until player.mediaItemCount).map { player.getMediaItemAt(it).mediaId }.toSet()
+                }
+                val sourceId = QueueSession.sourceId
+                val fresh = withContext(Dispatchers.IO) {
+                    val playlistSeed = sourceId?.let { QueueRules.radioSeedFor(it) }?.takeIf { it.startsWith("RDAMPL") }
+                    if (playlistSeed != null && sourceId != null) {
+                        runCatching { Ytm.playlistRadio(sourceId) }.getOrDefault(emptyList())
+                            .ifEmpty { Recommendations.forQueue(track, existingIds, QueueRules.AUTOPLAY_BATCH) }
+                    } else {
+                        Recommendations.forQueue(track, existingIds, QueueRules.AUTOPLAY_BATCH)
+                    }
+                }
+                withContext(Dispatchers.Main) {
+                    // The user may have started another queue while the radio was loading.
+                    if (player.currentMediaItem?.mediaId != track.id) return@withContext
+                    val base = (0 until player.mediaItemCount).map { player.getMediaItemAt(it).toTrack() }
+                    val (keptBase, _) = QueueRules.trimPlayed(base, player.currentMediaItemIndex)
+                    val dropped = base.size - keptBase.size
+                    if (dropped > 0) player.removeMediaItems(0, dropped)
+                    val (merged, added) = QueueRules.absorbAutoplay(keptBase, fresh)
+                    if (added > 0) {
+                        val additions = merged.takeLast(added).map { it.copy(autoplay = true).toMediaItem() }
+                        player.addMediaItems(additions)
+                        if (player.playbackState == Player.STATE_ENDED) {
+                            player.prepare()
+                            player.play()
+                        }
+                    }
+                }
+            } finally {
+                autoplayBusy = false
+            }
+        }
+    }
+
+    /** True for errors that a later retry can fix (timeouts, dropped links, server errors). */
+    private fun isTransient(error: PlaybackException): Boolean {
+        var cause: Throwable? = error
+        while (cause != null) {
+            if (cause.message.orEmpty().contains("No playable audio stream", ignoreCase = true)) return false
+            cause = cause.cause
+        }
+        return when (error.errorCode) {
+            PlaybackException.ERROR_CODE_IO_NETWORK_CONNECTION_TIMEOUT,
+            PlaybackException.ERROR_CODE_IO_NETWORK_CONNECTION_FAILED,
+            PlaybackException.ERROR_CODE_IO_BAD_HTTP_STATUS,
+            PlaybackException.ERROR_CODE_TIMEOUT,
+            PlaybackException.ERROR_CODE_IO_UNSPECIFIED -> true
+            else -> false
         }
     }
 
@@ -333,11 +536,27 @@ class PlaybackService : MediaSessionService() {
     }
 
     private fun prefetchNext(player: Player) {
+        // Only warm the next song, and only while music is playing, so background
+        // downloads never take bandwidth from the song that is starting or rebuffering.
+        if (!player.isPlaying) return
         val start = player.currentMediaItemIndex.coerceAtLeast(0) + 1
-        val tracks = (start until minOf(player.mediaItemCount, start + 7)).mapNotNull {
+        val tracks = (start until minOf(player.mediaItemCount, start + 2)).mapNotNull {
             runCatching { player.getMediaItemAt(it).toTrack() }.getOrNull()
         }
         tracks.forEach { track -> serviceScope.launch { AudioCache.prefetch(track) } }
+    }
+
+    /** The sleep timer lives in the service, so it keeps working after the app is closed. */
+    private fun setSleepTimer(minutes: Int) {
+        val prefs = getSharedPreferences("rustym_settings", MODE_PRIVATE)
+        mainHandler.removeCallbacks(sleepRunnable)
+        if (minutes <= 0) {
+            prefs.edit().remove("sleep_until_ms").remove("sleep_minutes").apply()
+        } else {
+            val until = System.currentTimeMillis() + minutes * 60_000L
+            prefs.edit().putLong("sleep_until_ms", until).putInt("sleep_minutes", minutes).apply()
+            mainHandler.postDelayed(sleepRunnable, until - System.currentTimeMillis())
+        }
     }
 
     override fun onGetSession(controllerInfo: MediaSession.ControllerInfo): MediaSession? = session
@@ -348,6 +567,7 @@ class PlaybackService : MediaSessionService() {
     }
 
     override fun onDestroy() {
+        mainHandler.removeCallbacksAndMessages(null)
         AudioFx.release()
         serviceScope.coroutineContext[kotlinx.coroutines.Job]?.cancel()
         getSharedPreferences("library", MODE_PRIVATE).unregisterOnSharedPreferenceChangeListener(favoritesListener)

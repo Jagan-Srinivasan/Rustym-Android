@@ -366,11 +366,12 @@ object Ytm {
         shelves += carouselShelves(resp)
         var cur = resp
         var tok = nextToken(cur)
-        repeat(2) {
-            val t = tok ?: return@repeat
-            val more = continuation(t)
+        var page = 0
+        while (page < 2 && tok != null) {
+            val more = continuation(tok)
             shelves += carouselShelves(more)
             tok = nextToken(more)
+            page++
         }
         if (shelves.isEmpty()) throw IOException("YouTube Music returned an empty home page.")
         return shelves

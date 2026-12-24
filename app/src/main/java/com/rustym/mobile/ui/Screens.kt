@@ -1250,7 +1250,8 @@ fun NowPlayingScreen(vm: PlayerVM, onClose: () -> Unit) {
             // so no dead gap is left above the card. Swipe left/right anywhere on the
             // card to change the song; swipe up/down on the art itself for volume.
             BoxWithConstraints(Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.Center) {
-                val artSize = minOf(maxWidth, maxHeight) - (if (vm.isLoading) 58.dp else 36.dp)
+                // Fixed size: a reserved slot for the loading text keeps the art steady.
+                val artSize = minOf(maxWidth, maxHeight) - 58.dp
                 var volumePct by remember { mutableStateOf<Int?>(null) }
                 // Blink animation for the volume-zero hint (runs only when needed).
                 val zeroPulse by rememberInfiniteTransition(label = "vol-zero").animateFloat(
@@ -1317,9 +1318,11 @@ fun NowPlayingScreen(vm: PlayerVM, onClose: () -> Unit) {
                         }
                     }
                 }
+                Box(Modifier.height(22.dp), contentAlignment = Alignment.Center) {
+                    if (vm.isLoading) {
+                        Text("Loading…", color = Dim, style = MaterialTheme.typography.bodySmall)
+                    }
                 }
-                if (vm.isLoading) {
-                    Text("Loading…", color = Dim, style = MaterialTheme.typography.bodyMedium, modifier = Modifier.padding(top = 8.dp))
                 }
             }
             var editLyrics by remember(t.id) { mutableStateOf(false) }

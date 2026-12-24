@@ -134,9 +134,16 @@ object AutoUpdater {
     private fun stageInstall(context: Context, apk: File) {
         val appContext = context.applicationContext
         val installer = appContext.packageManager.packageInstaller
-        val sessionId = installer.createSession(
-            PackageInstaller.SessionParams(PackageInstaller.SessionParams.MODE_FULL_INSTALL)
-        )
+        val params = PackageInstaller.SessionParams(PackageInstaller.SessionParams.MODE_FULL_INSTALL).apply {
+            // Self-update: with UPDATE_PACKAGES_WITHOUT_USER_ACTION in the manifest, Android 12+
+            // installs the update without the system prompt (and its Play Protect scan).
+            setAppPackageName(appContext.packageName)
+            setSize(apk.length())
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                setRequireUserAction(PackageInstaller.SessionParams.USER_ACTION_NOT_REQUIRED)
+            }
+        }
+        val sessionId = installer.createSession(params)
         val session = installer.openSession(sessionId)
         try {
             apk.inputStream().use { input ->

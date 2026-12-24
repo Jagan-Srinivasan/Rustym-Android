@@ -234,10 +234,7 @@ class PlaybackService : MediaSessionService() {
     }
 
     private fun applySkipSilence(p: Player, on: Boolean) {
-        runCatching {
-            p.trackSelectionParameters = p.trackSelectionParameters.buildUpon()
-                .setSkipSilenceEnabled(on).build()
-        }
+        runCatching { (p as? ExoPlayer)?.setSkipSilenceEnabled(on) }
     }
 
     private fun loadPlaybackPrefs() {

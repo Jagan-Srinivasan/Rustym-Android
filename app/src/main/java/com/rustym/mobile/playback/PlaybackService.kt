@@ -367,7 +367,7 @@ class PlaybackService : MediaSessionService() {
                     .add(Player.COMMAND_SEEK_BACK)
                     .add(Player.COMMAND_SEEK_FORWARD)
                     .add(Player.COMMAND_SET_REPEAT_MODE)
-                    .add(Player.COMMAND_SET_SHUFFLE_MODE_ENABLED)
+                    .add(Player.COMMAND_SET_SHUFFLE_MODE)
                     .add(Player.COMMAND_GET_CURRENT_MEDIA_ITEM)
                     .add(Player.COMMAND_GET_TIMELINE)
                     .build()

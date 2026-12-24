@@ -1250,8 +1250,8 @@ fun NowPlayingScreen(vm: PlayerVM, onClose: () -> Unit) {
             // so no dead gap is left above the card. Swipe left/right anywhere on the
             // card to change the song; swipe up/down on the art itself for volume.
             BoxWithConstraints(Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.Center) {
-                // Fixed size: a reserved slot for the loading text keeps the art steady.
-                val artSize = minOf(maxWidth, maxHeight) - 58.dp
+                // Old art size: the fixed 22 dp loading slot below still fits in the 36 dp margin.
+                val artSize = minOf(maxWidth, maxHeight) - 36.dp
                 var volumePct by remember { mutableStateOf<Int?>(null) }
                 // Blink animation for the volume-zero hint (runs only when needed).
                 val zeroPulse by rememberInfiniteTransition(label = "vol-zero").animateFloat(

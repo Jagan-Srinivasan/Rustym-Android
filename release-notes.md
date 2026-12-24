@@ -1,11 +1,10 @@
-# Rustym 1.1.1
+# Rustym 1.1.2
 
-## Crossfade and silence skipping
-- Crossfade is now built in. The volume fades out at the end of each song and fades in at the start of the next one.
-- The crossfade duration can be set from 1 to 10 seconds. It is off by default.
-- New "Skip silence" switch. Silent parts inside songs are skipped during playback. It is off by default.
-- Crossfade and skip silence run in the playback service, so they keep working while the app is closed.
-- Pausing, seeking or skipping cancels a running fade and restores your volume.
+## Cleaner playback
+- Crossfade has been removed. Songs now play straight through, with no volume fade or fade settings.
+- "Skip silence" is still in Settings and keeps working with the app closed.
+- Shuffle and repeat are now available in the notification and lock-screen controls, alongside play/pause and skip.
+- Tapping the playback notification opens Rustym.
 
 ## Faster and smoother updates
 - Auto-update is on by default. Rustym checks GitHub, downloads the new version and installs it in the background.
@@ -26,4 +25,4 @@
 - Download `Rustym.apk` from this release and open it. Allow "Install unknown apps" for your browser or file manager if Android asks.
 - Updating keeps your favourites, history, settings and caches. Nothing is lost.
 
-Full changelog: https://github.com/Jagan-Srinivasan/Rustym-Android/compare/v1.1.0...v1.1.1
+Full changelog: https://github.com/Jagan-Srinivasan/Rustym-Android/compare/v1.1.1...v1.1.2

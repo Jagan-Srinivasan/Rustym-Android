@@ -139,8 +139,6 @@ class PlayerVM(app: Application) : AndroidViewModel(app) {
         .callTimeout(15, TimeUnit.SECONDS)
         .build()
     private val noLyricsMarker = "__RUSTYM_NO_SYNCED_LYRICS__"
-    var crossfadeEnabled by mutableStateOf(false); private set
-    var crossfadeSeconds by mutableIntStateOf(5); private set
     var skipSilence by mutableStateOf(false); private set
     private var sleepJob: Job? = null
     private val settings = app.getSharedPreferences("rustym_settings", android.content.Context.MODE_PRIVATE)
@@ -241,8 +239,6 @@ class PlayerVM(app: Application) : AndroidViewModel(app) {
             loadHome()
         }
         playbackSpeed = settings.getFloat("playback_speed", 1f).coerceIn(0.75f, 2f)
-        crossfadeEnabled = settings.getBoolean("crossfade_enabled", false)
-        crossfadeSeconds = settings.getInt("crossfade_seconds", 5).coerceIn(1, 10)
         skipSilence = settings.getBoolean("skip_silence", false)
         // Restore the sleep timer state; the playback service owns the real timer.
         sleepTimerMinutes = settings.getInt("sleep_minutes", 0)
@@ -549,21 +545,6 @@ class PlayerVM(app: Application) : AndroidViewModel(app) {
         controller?.setPlaybackSpeed(playbackSpeed)
     }
 
-    fun updateCrossfadeEnabled(enabled: Boolean) {
-        crossfadeEnabled = enabled
-        settings.edit().putBoolean("crossfade_enabled", enabled).apply()
-        message = if (enabled) "Crossfade on" else "Crossfade off"
-    }
-
-    /** Update the slider value while dragging; saved by [saveCrossfade] when the drag ends. */
-    fun setCrossfade(seconds: Int) {
-        crossfadeSeconds = seconds.coerceIn(1, 10)
-    }
-
-    fun saveCrossfade() {
-        settings.edit().putInt("crossfade_seconds", crossfadeSeconds).apply()
-    }
-
     fun updateSkipSilence(enabled: Boolean) {
         skipSilence = enabled
         settings.edit().putBoolean("skip_silence", enabled).apply()
@@ -862,7 +843,7 @@ class PlayerVM(app: Application) : AndroidViewModel(app) {
 
     // ---- volume via vertical swipe on the album art ----
 
-    /** -1f = never captured yet. The playback service applies the real volume and owns fades. */
+    /** -1f = never captured yet. The playback service applies the real volume. */
     var playerVolume by mutableStateOf(-1f); private set
 
     /** Nudge the player volume by [delta] (0..1 span) and return the new volume. */
@@ -870,7 +851,7 @@ class PlayerVM(app: Application) : AndroidViewModel(app) {
         val c = controller ?: return 0f
         val base = if (playerVolume >= 0f) playerVolume else c.volume
         playerVolume = (base + delta).coerceIn(0f, 1f)
-        // The service stops any running fade and sets the new base level.
+        // The playback service sets the new volume level.
         runCatching {
             c.sendCustomCommand(
                 androidx.media3.session.SessionCommand(

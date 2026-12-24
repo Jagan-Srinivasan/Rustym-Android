@@ -1757,9 +1757,9 @@ fun AutoUpdateProgressDialog(release: Updater.Release, onOpen: () -> Unit, onDis
 }
 
 private val WhatsNewFallback = """
-    • Crossfade: the volume fades out at the end of each song and in at the start of the next
-    • Crossfade duration can be set from 1 to 10 seconds; it is off by default
-    • New "Skip silence" switch skips silent parts in songs
+    • Crossfade removed: songs play straight through, with no fade settings
+    • Shuffle and repeat are now in the notification and lock-screen controls
+    • "Skip silence" switch skips silent parts in songs
     • Auto-update is on by default, with a live progress dialog when you open the app
     • On Android 12+, self-updates skip the system prompt and the Play Protect scan
     • Tint from cover art is on by default
@@ -2083,20 +2083,6 @@ fun SettingsScreen(vm: PlayerVM, onLogin: () -> Unit) {
                 Text("Playback speed", style = MaterialTheme.typography.titleMedium)
                 val speeds = listOf(0.75f, 1f, 1.25f, 1.5f, 1.75f, 2f)
                 SettingsChips(speeds.map { "${it}x" }, speeds.indexOfFirst { it == vm.playbackSpeed }.coerceAtLeast(0)) { i -> vm.updatePlaybackSpeed(speeds[i]) }
-                SettingsSwitchRow(
-                    "Crossfade",
-                    "Fade the end of each song into the next one",
-                    vm.crossfadeEnabled,
-                    vm::updateCrossfadeEnabled,
-                )
-                Text("Crossfade duration: ${vm.crossfadeSeconds}s", color = Dim, style = MaterialTheme.typography.bodySmall)
-                Slider(
-                    value = vm.crossfadeSeconds.toFloat(),
-                    onValueChange = { vm.setCrossfade(it.toInt()) },
-                    onValueChangeFinished = { vm.saveCrossfade() },
-                    valueRange = 1f..10f,
-                    enabled = vm.crossfadeEnabled,
-                )
                 SettingsSwitchRow(
                     "Skip silence",
                     "Skip silent parts in songs",

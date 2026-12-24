@@ -2014,17 +2014,6 @@ fun SettingsScreen(vm: PlayerVM, onLogin: () -> Unit) {
                 val dynamic = ThemeStore.useDynamicColors && android.os.Build.VERSION.SDK_INT >= 31
                 Text("Theme", style = MaterialTheme.typography.titleMedium)
                 SettingsChips(AllPalettes.map { it.name }, AllPalettes.indexOfFirst { it.name == ThemeStore.palette.name }, enabled = !dynamic) { i -> ThemeStore.select(AllPalettes[i]) }
-                Text("Accent colour", style = MaterialTheme.typography.titleMedium, modifier = Modifier.padding(top = 4.dp))
-                Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                    ThemeStore.accentChoices.forEach { colour ->
-                        Box(
-                            Modifier.size(34.dp).clip(CircleShape).background(colour)
-                                .border(if (ThemeStore.selectedAccent == colour) 3.dp else 1.dp,
-                                    if (ThemeStore.selectedAccent == colour) MaterialTheme.colorScheme.onBackground else Dim, CircleShape)
-                                .clickable(enabled = !dynamic) { ThemeStore.selectAccent(colour) }
-                        )
-                    }
-                }
                 if (dynamic) {
                     Text("Material You takes the theme and accent colours from your wallpaper. Turn it off to pick your own.", color = Dim, style = MaterialTheme.typography.bodySmall)
                 }

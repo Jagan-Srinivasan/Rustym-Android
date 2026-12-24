@@ -31,6 +31,7 @@ import androidx.media3.session.CommandButton
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
+import android.os.SystemClock
 import com.google.common.util.concurrent.Futures
 import com.google.common.util.concurrent.ListenableFuture
 import com.rustym.mobile.R
@@ -142,6 +143,7 @@ class PlaybackService : MediaSessionService() {
     private const val ACTION_TOGGLE_LIKE = "com.rustym.mobile.action.TOGGLE_LIKE"
     private const val ACTION_ROUTE_TO_DEVICE = "com.rustym.mobile.action.ROUTE_TO_DEVICE"
     private const val ACTION_SLEEP_TIMER = "com.rustym.mobile.action.SLEEP_TIMER"
+    private const val ACTION_SET_VOLUME = "com.rustym.mobile.action.SET_VOLUME"
     private const val MAX_ERROR_RETRIES = 4
 }
     private var session: MediaSession? = null
@@ -170,6 +172,85 @@ class PlaybackService : MediaSessionService() {
     private val serviceScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val favoritesListener = android.content.SharedPreferences.OnSharedPreferenceChangeListener { _, key ->
         if (key == "favorites") refreshLikeButton()
+    }
+
+    // ---- Crossfade (fade out the end of a song, fade in the start of the next) ----
+    private var crossfadeEnabled = false
+    private var crossfadeMs = 5_000L
+    private var skipSilenceEnabled = false
+    private var baseVolume = 1f
+    private var ramping = false
+    private var rampStart = 0L
+    private var rampDur = 1L
+    private var rampFrom = 1f
+    private var rampTo = 0f
+    private var fadeOutItemIndex = -1
+    private val settingsListener = android.content.SharedPreferences.OnSharedPreferenceChangeListener { _, key ->
+        if (key == "crossfade_enabled" || key == "crossfade_seconds" || key == "skip_silence") loadPlaybackPrefs()
+    }
+    private val rampRunnable = object : Runnable {
+        override fun run() {
+            val p = session?.player ?: return
+            val t = ((SystemClock.uptimeMillis() - rampStart).toFloat() / rampDur).coerceIn(0f, 1f)
+            runCatching { p.volume = (baseVolume * (rampFrom + (rampTo - rampFrom) * t)).coerceIn(0f, 1f) }
+            if (t < 1f) mainHandler.postDelayed(this, 40L) else ramping = false
+        }
+    }
+    // Watches the song position and starts the fade-out when the song is about to end.
+    private val crossfadeTick = object : Runnable {
+        override fun run() {
+            val p = session?.player
+            if (p != null && crossfadeEnabled && p.isPlaying && !ramping && p.playbackState == Player.STATE_READY) {
+                val dur = p.duration
+                if (dur != C.TIME_UNSET && dur > 0 && p.hasNextMediaItem()) {
+                    val idx = p.currentMediaItemIndex
+                    val remaining = dur - p.currentPosition
+                    val outMs = (crossfadeMs / 2).coerceAtLeast(250L)
+                    if (remaining in 1..outMs && fadeOutItemIndex != idx) {
+                        fadeOutItemIndex = idx
+                        startRamp(p, 1f, 0f, remaining)
+                    }
+                }
+            }
+            mainHandler.postDelayed(this, 50L)
+        }
+    }
+
+    private fun startRamp(p: Player, from: Float, to: Float, ms: Long) {
+        mainHandler.removeCallbacks(rampRunnable)
+        rampFrom = from
+        rampTo = to
+        rampStart = SystemClock.uptimeMillis()
+        rampDur = ms.coerceAtLeast(80L)
+        ramping = true
+        runCatching { p.volume = (baseVolume * from).coerceIn(0f, 1f) }
+        mainHandler.post(rampRunnable)
+    }
+
+    private fun stopRamp(p: Player, restoreVolume: Boolean) {
+        mainHandler.removeCallbacks(rampRunnable)
+        ramping = false
+        if (restoreVolume) runCatching { p.volume = baseVolume }
+    }
+
+    private fun applySkipSilence(p: Player, on: Boolean) {
+        runCatching {
+            p.trackSelectionParameters = p.trackSelectionParameters.buildUpon()
+                .setSkipSilenceEnabled(on).build()
+        }
+    }
+
+    private fun loadPlaybackPrefs() {
+        val prefs = getSharedPreferences("rustym_settings", MODE_PRIVATE)
+        crossfadeEnabled = prefs.getBoolean("crossfade_enabled", false)
+        crossfadeMs = prefs.getInt("crossfade_seconds", 5).coerceIn(1, 10) * 1000L
+        skipSilenceEnabled = prefs.getBoolean("skip_silence", false)
+        val p = session?.player ?: return
+        applySkipSilence(p, skipSilenceEnabled)
+        if (!crossfadeEnabled) {
+            fadeOutItemIndex = -1
+            stopRamp(p, restoreVolume = true)
+        }
     }
 
     private fun refreshLikeButton() {
@@ -260,13 +341,36 @@ class PlaybackService : MediaSessionService() {
                 refreshLikeButton()
                 maybeExtendQueue(player)
                 updateWidget(player)
+                // Crossfade in the next song when this one ended on its own.
+                fadeOutItemIndex = -1
+                if (crossfadeEnabled && mediaItem != null &&
+                    (reason == Player.MEDIA_ITEM_TRANSITION_REASON_AUTO || reason == Player.MEDIA_ITEM_TRANSITION_REASON_REPEAT)) {
+                    startRamp(player, 0f, 1f, (crossfadeMs / 2).coerceAtLeast(250L))
+                } else {
+                    stopRamp(player, restoreVolume = true)
+                }
             }
             override fun onIsPlayingChanged(isPlaying: Boolean) {
                 if (isPlaying) {
                     errorRetries = 0
                     prefetchNext(player)
+                } else if (!player.playWhenReady || player.playbackState == Player.STATE_ENDED) {
+                    // Paused or the queue ended mid-fade: put the volume back to the user level.
+                    fadeOutItemIndex = -1
+                    stopRamp(player, restoreVolume = true)
                 }
                 updateWidget(player)
+            }
+            override fun onPositionDiscontinuity(
+                oldPosition: Player.PositionInfo,
+                newPosition: Player.PositionInfo,
+                reason: Int,
+            ) {
+                if (reason == Player.DISCONTINUITY_REASON_SEEK) {
+                    // The user moved inside the song: forget the fade so it can run again near the end.
+                    fadeOutItemIndex = -1
+                    stopRamp(player, restoreVolume = true)
+                }
             }
             override fun onPlaybackStateChanged(playbackState: Int) {
                 // Keep autoplay going at a true end of the queue, also with the app closed.
@@ -324,6 +428,7 @@ class PlaybackService : MediaSessionService() {
                 val commands = MediaSession.ConnectionResult.DEFAULT_SESSION_COMMANDS
                     .buildUpon().add(likeCommand)
                     .add(SessionCommand(ACTION_ROUTE_TO_DEVICE, Bundle.EMPTY))
+                    .add(SessionCommand(ACTION_SET_VOLUME, Bundle.EMPTY))
                     .add(SessionCommand(ACTION_SLEEP_TIMER, Bundle.EMPTY)).build()
                 return MediaSession.ConnectionResult.AcceptedResultBuilder(session)
                     .setAvailableSessionCommands(commands)
@@ -358,6 +463,14 @@ class PlaybackService : MediaSessionService() {
                     setSleepTimer(args.getInt("minutes", 0))
                     return Futures.immediateFuture(SessionResult(SessionResult.RESULT_SUCCESS))
                 }
+                if (customCommand.customAction == ACTION_SET_VOLUME) {
+                    val level = args.getFloat("volume", 1f).coerceIn(0f, 1f)
+                    baseVolume = level
+                    fadeOutItemIndex = -1
+                    stopRamp(session.player, restoreVolume = false)
+                    runCatching { session.player.volume = level }
+                    return Futures.immediateFuture(SessionResult(SessionResult.RESULT_SUCCESS))
+                }
                 if (customCommand.customAction == ACTION_ROUTE_TO_DEVICE) {
                     // The audio sink lives on ExoPlayer, so routing requests come through the session.
                     val id = args.getInt("id", -1)
@@ -386,6 +499,9 @@ class PlaybackService : MediaSessionService() {
         refreshLikeButton()
         updateWidget(player)
         mainHandler.postDelayed(listeningTick, 15_000L)
+        getSharedPreferences("rustym_settings", MODE_PRIVATE).registerOnSharedPreferenceChangeListener(settingsListener)
+        loadPlaybackPrefs()
+        mainHandler.postDelayed(crossfadeTick, 100L)
 
         // Resume a sleep timer that was started before the service was recreated.
         val prefs = getSharedPreferences("rustym_settings", MODE_PRIVATE)
@@ -577,6 +693,7 @@ class PlaybackService : MediaSessionService() {
         AudioFx.release()
         serviceScope.coroutineContext[kotlinx.coroutines.Job]?.cancel()
         getSharedPreferences("library", MODE_PRIVATE).unregisterOnSharedPreferenceChangeListener(favoritesListener)
+        getSharedPreferences("rustym_settings", MODE_PRIVATE).unregisterOnSharedPreferenceChangeListener(settingsListener)
         session?.run {
             player.release()
             release()

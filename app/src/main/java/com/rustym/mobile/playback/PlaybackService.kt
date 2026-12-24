@@ -144,6 +144,8 @@ class PlaybackService : MediaSessionService() {
     private const val ACTION_ROUTE_TO_DEVICE = "com.rustym.mobile.action.ROUTE_TO_DEVICE"
     private const val ACTION_SLEEP_TIMER = "com.rustym.mobile.action.SLEEP_TIMER"
     private const val ACTION_SET_VOLUME = "com.rustym.mobile.action.SET_VOLUME"
+    private const val ACTION_TOGGLE_SHUFFLE = "com.rustym.mobile.action.TOGGLE_SHUFFLE"
+    private const val ACTION_CYCLE_REPEAT = "com.rustym.mobile.action.CYCLE_REPEAT"
     private const val MAX_ERROR_RETRIES = 4
 }
     private var session: MediaSession? = null
@@ -171,7 +173,7 @@ class PlaybackService : MediaSessionService() {
     }
     private val serviceScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val favoritesListener = android.content.SharedPreferences.OnSharedPreferenceChangeListener { _, key ->
-        if (key == "favorites") refreshLikeButton()
+        if (key == "favorites") refreshControls()
     }
 
     // ---- Crossfade (fade out the end of a song, fade in the start of the next) ----
@@ -250,16 +252,38 @@ class PlaybackService : MediaSessionService() {
         }
     }
 
-    private fun refreshLikeButton() {
-        val currentId = session?.player?.currentMediaItem?.mediaId ?: return
-        val liked = library.favorites().any { it.id == currentId }
-        val command = SessionCommand(ACTION_TOGGLE_LIKE, Bundle.EMPTY)
-        val button = CommandButton.Builder(CommandButton.ICON_UNDEFINED)
-            .setIconResId(if (liked) R.drawable.ic_like_filled else R.drawable.ic_like_outline)
-            .setDisplayName(if (liked) "Unlike" else "Like")
-            .setSessionCommand(command)
-            .build()
-        session?.setCustomLayout(listOf(button))
+    private fun refreshControls() {
+        val currentId = session?.player?.currentMediaItem?.mediaId
+        val liked = currentId != null && library.favorites().any { it.id == currentId }
+        val shuffleOn = session?.player?.shuffleModeEnabled == true
+        val repeatMode = session?.player?.repeatMode ?: Player.REPEAT_MODE_OFF
+        val repeatIcon = when (repeatMode) {
+            Player.REPEAT_MODE_ONE -> R.drawable.ic_repeat_one
+            else -> R.drawable.ic_repeat
+        }
+        val repeatName = when (repeatMode) {
+            Player.REPEAT_MODE_ONE -> "Repeat one"
+            Player.REPEAT_MODE_ALL -> "Repeat all"
+            else -> "Repeat off"
+        }
+        val buttons = listOf(
+            CommandButton.Builder(CommandButton.ICON_UNDEFINED)
+                .setIconResId(if (liked) R.drawable.ic_like_filled else R.drawable.ic_like_outline)
+                .setDisplayName(if (liked) "Unlike" else "Like")
+                .setSessionCommand(SessionCommand(ACTION_TOGGLE_LIKE, Bundle.EMPTY))
+                .build(),
+            CommandButton.Builder(CommandButton.ICON_UNDEFINED)
+                .setIconResId(R.drawable.ic_shuffle)
+                .setDisplayName(if (shuffleOn) "Shuffle on" else "Shuffle off")
+                .setSessionCommand(SessionCommand(ACTION_TOGGLE_SHUFFLE, Bundle.EMPTY))
+                .build(),
+            CommandButton.Builder(CommandButton.ICON_UNDEFINED)
+                .setIconResId(repeatIcon)
+                .setDisplayName(repeatName)
+                .setSessionCommand(SessionCommand(ACTION_CYCLE_REPEAT, Bundle.EMPTY))
+                .build(),
+        )
+        session?.setCustomLayout(buttons)
     }
 
     override fun onCreate() {
@@ -335,7 +359,7 @@ class PlaybackService : MediaSessionService() {
                         recordTrackInStats(track)
                     }
                 }
-                refreshLikeButton()
+                refreshControls()
                 maybeExtendQueue(player)
                 updateWidget(player)
                 // Crossfade in the next song when this one ended on its own.
@@ -346,6 +370,14 @@ class PlaybackService : MediaSessionService() {
                 } else {
                     stopRamp(player, restoreVolume = true)
                 }
+            }
+            override fun onShuffleModeEnabledChanged(shuffleModeEnabled: Boolean) {
+                refreshControls()
+                updateWidget(player)
+            }
+            override fun onRepeatModeChanged(repeatMode: Int) {
+                refreshControls()
+                updateWidget(player)
             }
             override fun onIsPlayingChanged(isPlaying: Boolean) {
                 if (isPlaying) {
@@ -426,6 +458,8 @@ class PlaybackService : MediaSessionService() {
                     .buildUpon().add(likeCommand)
                     .add(SessionCommand(ACTION_ROUTE_TO_DEVICE, Bundle.EMPTY))
                     .add(SessionCommand(ACTION_SET_VOLUME, Bundle.EMPTY))
+                    .add(SessionCommand(ACTION_TOGGLE_SHUFFLE, Bundle.EMPTY))
+                    .add(SessionCommand(ACTION_CYCLE_REPEAT, Bundle.EMPTY))
                     .add(SessionCommand(ACTION_SLEEP_TIMER, Bundle.EMPTY)).build()
                 return MediaSession.ConnectionResult.AcceptedResultBuilder(session)
                     .setAvailableSessionCommands(commands)
@@ -460,6 +494,26 @@ class PlaybackService : MediaSessionService() {
                     setSleepTimer(args.getInt("minutes", 0))
                     return Futures.immediateFuture(SessionResult(SessionResult.RESULT_SUCCESS))
                 }
+                if (customCommand.customAction == ACTION_TOGGLE_SHUFFLE) {
+                    val p = session?.player
+                    if (p != null) {
+                        p.shuffleModeEnabled = !p.shuffleModeEnabled
+                        refreshControls()
+                    }
+                    return Futures.immediateFuture(SessionResult(SessionResult.RESULT_SUCCESS))
+                }
+                if (customCommand.customAction == ACTION_CYCLE_REPEAT) {
+                    val p = session?.player
+                    if (p != null) {
+                        p.repeatMode = when (p.repeatMode) {
+                            Player.REPEAT_MODE_OFF -> Player.REPEAT_MODE_ALL
+                            Player.REPEAT_MODE_ALL -> Player.REPEAT_MODE_ONE
+                            else -> Player.REPEAT_MODE_OFF
+                        }
+                        refreshControls()
+                    }
+                    return Futures.immediateFuture(SessionResult(SessionResult.RESULT_SUCCESS))
+                }
                 if (customCommand.customAction == ACTION_SET_VOLUME) {
                     val level = args.getFloat("volume", 1f).coerceIn(0f, 1f)
                     baseVolume = level
@@ -484,16 +538,17 @@ class PlaybackService : MediaSessionService() {
                 return Futures.immediateFuture(SessionResult(SessionResult.RESULT_ERROR_NOT_SUPPORTED))
             }
         }
-        val likeButton = CommandButton.Builder(CommandButton.ICON_UNDEFINED)
-            .setIconResId(R.drawable.ic_like_outline)
-            .setDisplayName("Like")
-            .setSessionCommand(likeCommand)
-            .build()
         session = MediaSession.Builder(this, player)
             .setCallback(callback)
+            .setSessionActivity(
+                android.app.PendingIntent.getActivity(
+                    this, 0,
+                    android.content.Intent(this, com.rustym.mobile.MainActivity::class.java),
+                    android.app.PendingIntent.FLAG_UPDATE_CURRENT or android.app.PendingIntent.FLAG_IMMUTABLE,
+                )
+            )
             .build()
-        session?.setCustomLayout(listOf(likeButton))
-        refreshLikeButton()
+        refreshControls()
         updateWidget(player)
         mainHandler.postDelayed(listeningTick, 15_000L)
         getSharedPreferences("rustym_settings", MODE_PRIVATE).registerOnSharedPreferenceChangeListener(settingsListener)

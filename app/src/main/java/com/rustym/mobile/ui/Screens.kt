@@ -1129,9 +1129,8 @@ fun MiniPlayer(vm: PlayerVM, onOpen: () -> Unit) {
                 Text(t.title, maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.bodyLarge)
                 Text(t.artist, maxLines = 1, overflow = TextOverflow.Ellipsis, color = Dim, style = MaterialTheme.typography.bodySmall)
             }
-            if (vm.isLoading) CircularProgressIndicator(modifier = Modifier.size(24.dp), color = Accent, strokeWidth = 2.dp)
-            else IconButton(onClick = vm::togglePlay) {
-                Icon(if (vm.isPlaying) Icons.Filled.Pause else Icons.Filled.PlayArrow, if (vm.isPlaying) "Pause" else "Play")
+            IconButton(onClick = vm::togglePlay) {
+                if (!vm.isLoading) Icon(if (vm.isPlaying) Icons.Filled.Pause else Icons.Filled.PlayArrow, if (vm.isPlaying) "Pause" else "Play")
             }
             IconButton(onClick = vm::next) { Icon(Icons.Filled.SkipNext, "Next") }
         }
@@ -1456,8 +1455,7 @@ fun NowPlayingScreen(vm: PlayerVM, onClose: () -> Unit) {
                 Icon(Icons.Filled.SkipPrevious, "Previous", Modifier.size(32.dp))
             }
             FilledIconButton(onClick = vm::togglePlay, modifier = Modifier.size(116.dp, 64.dp), shape = RoundedCornerShape(50)) {
-                if (vm.isLoading) CircularProgressIndicator(Modifier.size(30.dp), strokeWidth = 3.dp)
-                else Icon(if (vm.isPlaying) Icons.Filled.Pause else Icons.Filled.PlayArrow, if (vm.isPlaying) "Pause" else "Play", Modifier.size(36.dp))
+                if (!vm.isLoading) Icon(if (vm.isPlaying) Icons.Filled.Pause else Icons.Filled.PlayArrow, if (vm.isPlaying) "Pause" else "Play", Modifier.size(36.dp))
             }
             FilledIconButton(onClick = vm::next, modifier = Modifier.size(72.dp, 56.dp), shape = RoundedCornerShape(50)) {
                 Icon(Icons.Filled.SkipNext, "Next", Modifier.size(32.dp))

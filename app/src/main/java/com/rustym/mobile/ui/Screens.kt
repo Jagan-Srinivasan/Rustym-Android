@@ -1757,13 +1757,13 @@ fun AutoUpdateProgressDialog(release: Updater.Release, onOpen: () -> Unit, onDis
 }
 
 private val WhatsNewFallback = """
-    • Faster songs: Rustym now uses YouTube Music's own API like the Limusic app
-    • Saves the visitor id, so YouTube no longer asks for a sign-in check
-    • Caches audio links on the phone and pre-loads the next song
-    • Album artwork keeps its old size and place
-    • Play/pause button stays steady while you swipe songs
-    • Sleep timer, history and play counts work with the app closed
-    • Crash logs stay in the private app folder and login cookies are encrypted
+    • Crossfade: the volume fades out at the end of each song and in at the start of the next
+    • Crossfade duration can be set from 1 to 10 seconds; it is off by default
+    • New "Skip silence" switch skips silent parts in songs
+    • Auto-update is on by default, with a live progress dialog when you open the app
+    • On Android 12+, self-updates skip the system prompt and the Play Protect scan
+    • Tint from cover art is on by default
+    • Playback, history, play counts and the sleep timer keep working with the app closed
 """.trimIndent()
 
 /** Turns GitHub release markdown into readable dialog text. */

@@ -566,11 +566,11 @@ private fun BrowseTile(
 }
 
 @Composable
-private fun SearchTabChip(tab: SearchTab, selected: Boolean, onClick: () -> Unit) {
+private fun SearchTabChip(label: String, tab: SearchTab, selected: Boolean, onClick: () -> Unit) {
     FilterChip(
         selected = selected,
         onClick = onClick,
-        label = { Text(tab.label, style = MaterialTheme.typography.labelMedium) },
+        label = { Text(label, style = MaterialTheme.typography.labelMedium) },
         colors = FilterChipDefaults.filterChipColors(
             containerColor = Surface2,
             labelColor = MaterialTheme.colorScheme.onBackground,
@@ -1162,7 +1162,18 @@ fun SearchScreen(vm: PlayerVM) {
                             horizontalArrangement = Arrangement.spacedBy(6.dp),
                         ) {
                             val tabs = listOf(SearchTab.All, SearchTab.Songs, SearchTab.Videos, SearchTab.Albums, SearchTab.Artists, SearchTab.Playlists, SearchTab.Podcasts)
-                            tabs.forEach { tab -> SearchTabChip(tab, tab == searchType) { selectTab(tab) } }
+                            tabs.forEach { tab ->
+                                val label = when (tab) {
+                                    SearchTab.All -> "All"
+                                    SearchTab.Songs -> "Songs"
+                                    SearchTab.Videos -> "Videos"
+                                    SearchTab.Albums -> "Albums"
+                                    SearchTab.Artists -> "Artists"
+                                    SearchTab.Playlists -> "Playlists"
+                                    SearchTab.Podcasts -> "Podcasts"
+                                }
+                                SearchTabChip(label, tab, tab == searchType) { selectTab(tab) }
+                            }
                         }
                     }
                     PullToRefreshBox(
@@ -1444,13 +1455,13 @@ fun LibraryScreen(vm: PlayerVM) {
         ) {
             val tabs = entries
             tabs.forEach {
-                val sub = when (it) {
-                    LibTab.Favourites -> "${vm.favorites.size} songs"
-                    LibTab.Recent -> "${vm.recent.size} songs"
-                    LibTab.Playlists -> vm.playlists?.let { l -> "${l.size} playlists" } ?: "YouTube Music"
-                    LibTab.Stats -> "Your listening"
+                val (label, icon, sub) = when (it) {
+                    LibTab.Favourites -> Triple("Liked songs", Icons.Filled.Favorite, "${vm.favorites.size} songs")
+                    LibTab.Recent -> Triple("Recent", Icons.Filled.History, "${vm.recent.size} songs")
+                    LibTab.Playlists -> Triple("Playlists", Icons.Filled.QueueMusic, vm.playlists?.let { l -> "${l.size} playlists" } ?: "YouTube Music")
+                    LibTab.Stats -> Triple("Stats", Icons.Filled.BarChart, "Your listening")
                 }
-                LibTabCard(it.label, it.icon, sub, selected = tab == it) { tabIndex = it.ordinal }
+                LibTabCard(label, icon, sub, selected = tab == it) { tabIndex = it.ordinal }
             }
         }
 

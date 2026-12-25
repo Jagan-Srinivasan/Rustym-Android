@@ -818,7 +818,7 @@ fun SearchScreen(vm: PlayerVM) {
     var submittedQuery by rememberSaveable { mutableStateOf("") }
     var allResult by remember { mutableStateOf<SearchAll?>(null) }
     var cardResults by remember { mutableStateOf<List<SearchCard>>(emptyList()) }
-    var searchType by rememberSaveable { mutableStateOf(SearchTabAll) }
+    var searchType by remember { mutableStateOf(SearchTabAll) }
     val loadedCategories = remember { mutableStateMapOf<String, Boolean>() }
     var categoryJob by remember { mutableStateOf<Job?>(null) }
     var categoryLoading by remember { mutableStateOf(false) }
@@ -1347,21 +1347,26 @@ fun SearchScreen(vm: PlayerVM) {
                     item {
                         val cards = if (browseExpanded) browseCards else browseCards.take(6)
                         val cols = if (wide) 4 else 2
-                        LazyVerticalGrid(
-                            columns = GridCells.Fixed(cols),
-                            modifier = Modifier.fillMaxWidth().padding(horizontal = horizontal),
-                            verticalArrangement = Arrangement.spacedBy(8.dp),
-                            horizontalArrangement = Arrangement.spacedBy(8.dp),
-                        ) {
-                            gridItemsIndexed(cards, key = { i, c -> "${c.id}-${c.title}-$i" }) { index, card ->
-                                BrowseTile(
-                                    label = card.title,
-                                    icon = BrowseIcons[index % BrowseIcons.size],
-                                    height = if (wide) 170.dp else 150.dp,
-                                    thumb = card.thumb,
-                                    onClick = { doSearch(card.title) },
-                                    modifier = Modifier.fillMaxWidth(),
-                                )
+                        val rows = (cards.size + cols - 1) / cols
+                        val gridHeight = (rows * (if (wide) 178 else 158)).dp
+                        if (cards.isNotEmpty()) {
+                            LazyVerticalGrid(
+                                columns = GridCells.Fixed(cols),
+                                modifier = Modifier.fillMaxWidth().padding(horizontal = horizontal).height(gridHeight),
+                                verticalArrangement = Arrangement.spacedBy(8.dp),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                userScrollEnabled = false,
+                            ) {
+                                gridItemsIndexed(cards, key = { i, c -> "${c.id}-${c.title}-$i" }) { index, card ->
+                                    BrowseTile(
+                                        label = card.title,
+                                        icon = BrowseIcons[index % BrowseIcons.size],
+                                        height = if (wide) 170.dp else 150.dp,
+                                        thumb = card.thumb,
+                                        onClick = { doSearch(card.title) },
+                                        modifier = Modifier.fillMaxWidth(),
+                                    )
+                                }
                             }
                         }
                     }

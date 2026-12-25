@@ -1161,7 +1161,7 @@ fun SearchScreen(vm: PlayerVM) {
                             Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(horizontal = horizontal, vertical = 2.dp),
                             horizontalArrangement = Arrangement.spacedBy(6.dp),
                         ) {
-                            val tabs = SearchTab.entries
+                            val tabs = listOf(SearchTab.All, SearchTab.Songs, SearchTab.Videos, SearchTab.Albums, SearchTab.Artists, SearchTab.Playlists, SearchTab.Podcasts)
                             tabs.forEach { tab -> SearchTabChip(tab, tab == searchType) { selectTab(tab) } }
                         }
                     }
@@ -1423,7 +1423,7 @@ private fun LibTabCard(label: String, icon: ImageVector, sub: String, selected: 
 @Composable
 fun LibraryScreen(vm: PlayerVM) {
     var tabIndex by rememberSaveable { mutableIntStateOf(0) }
-    val entries = LibTab.entries
+    val entries = listOf(LibTab.Favourites, LibTab.Recent, LibTab.Playlists, LibTab.Stats)
     val tab = entries[tabIndex.coerceIn(0, entries.size - 1)]
     var pendingDelete by remember { mutableStateOf<String?>(null) }
 
@@ -1442,7 +1442,7 @@ fun LibraryScreen(vm: PlayerVM) {
             Modifier.horizontalScroll(rememberScrollState()).padding(horizontal = 16.dp, vertical = 8.dp),
             horizontalArrangement = Arrangement.spacedBy(10.dp),
         ) {
-            val tabs = LibTab.entries
+            val tabs = entries
             tabs.forEach {
                 val sub = when (it) {
                     LibTab.Favourites -> "${vm.favorites.size} songs"

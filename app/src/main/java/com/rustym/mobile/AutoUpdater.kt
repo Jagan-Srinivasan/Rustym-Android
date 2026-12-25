@@ -52,7 +52,7 @@ object AutoUpdater {
     const val EXTRA_SHOW_DIALOG = "com.rustym.mobile.extra.SHOW_UPDATE_DIALOG"
 
     /** Preferences + live status; both are Compose-observable. */
-    var enabled by mutableStateOf(false)
+    var enabled by mutableStateOf(true)
         private set
     var busy by mutableStateOf(false)
         private set
@@ -90,7 +90,8 @@ object AutoUpdater {
     fun init(context: Context) {
         val appContext = context.applicationContext
         val prefs = appContext.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
-        enabled = prefs.getBoolean(KEY, false)
+        // Auto-update is on by default for new installs; a saved choice still wins.
+        enabled = prefs.getBoolean(KEY, true)
         // The process was killed while an update was running (phone restart, low memory).
         if (prefs.getBoolean(KEY_BUSY, false)) {
             val fromVersion = prefs.getString(KEY_FROM_VERSION, null)

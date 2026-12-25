@@ -14,6 +14,8 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.basicMarquee
+import androidx.compose.foundation.MarqueeAnimationMode
+import androidx.compose.foundation.focusable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.Box
@@ -615,6 +617,20 @@ private fun TopSongRow(
     }
 }
 
+/** Animated bars shown on the thumbnail of the currently playing song. */
+@Composable
+private fun PlayingBars(modifier: Modifier = Modifier) {
+    val transition = rememberInfiniteTransition(label = "playing")
+    val h1 by transition.animateFloat(0.35f, 1f, infiniteRepeatable(tween(420), RepeatMode.Reverse), label = "h1")
+    val h2 by transition.animateFloat(0.6f, 1f, infiniteRepeatable(tween(360, delayMillis = 80), RepeatMode.Reverse), label = "h2")
+    val h3 by transition.animateFloat(0.25f, 0.9f, infiniteRepeatable(tween(500, delayMillis = 40), RepeatMode.Reverse), label = "h3")
+    Row(modifier, verticalAlignment = Alignment.Bottom, horizontalArrangement = Arrangement.spacedBy(2.dp)) {
+        Box(Modifier.width(3.dp).height((14 * h1).dp).background(Color.White, RoundedCornerShape(2.dp)))
+        Box(Modifier.width(3.dp).height((14 * h2).dp).background(Color.White, RoundedCornerShape(2.dp)))
+        Box(Modifier.width(3.dp).height((14 * h3).dp).background(Color.White, RoundedCornerShape(2.dp)))
+    }
+}
+
 /** Compact, polished song row used in search results. */
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
@@ -638,7 +654,13 @@ private fun SearchSongRow(
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(12.dp),
     ) {
-        Art(t.thumb, 44.dp, corner = 10.dp, thumbPx = 144)
+        Box(Modifier.size(44.dp)) {
+            Art(t.thumb, 44.dp, corner = 10.dp, thumbPx = 144)
+            if (isCurrent) {
+                Box(Modifier.fillMaxSize().background(Color.Black.copy(alpha = 0.35f), RoundedCornerShape(10.dp)))
+                PlayingBars(Modifier.align(Alignment.Center))
+            }
+        }
         Column(Modifier.weight(1f)) {
             Text(
                 t.title,
@@ -646,6 +668,10 @@ private fun SearchSongRow(
                 overflow = TextOverflow.Ellipsis,
                 style = MaterialTheme.typography.bodyMedium,
                 color = if (isCurrent) Accent else MaterialTheme.colorScheme.onSurface,
+                modifier = Modifier.basicMarquee(
+                    iterations = Int.MAX_VALUE,
+                    animationMode = MarqueeAnimationMode.Immediately,
+                ).focusable(),
             )
             Text(
                 t.artist,
@@ -653,6 +679,10 @@ private fun SearchSongRow(
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
                 style = MaterialTheme.typography.bodySmall,
+                modifier = Modifier.basicMarquee(
+                    iterations = Int.MAX_VALUE,
+                    animationMode = MarqueeAnimationMode.Immediately,
+                ).focusable(),
             )
         }
         if (t.durationSec > 0) {

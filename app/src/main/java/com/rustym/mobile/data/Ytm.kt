@@ -318,17 +318,6 @@ object Ytm {
             }
         }
         addTracks(tracksIn(resp))
-        // Fetch another page only when YouTube Music did not fill the requested limit.
-        var cur = resp
-        for (page in 0 until 2) {
-            if (out.size >= limit) break
-            val tok = nextToken(cur) ?: break
-            val more = runCatching { call("search", JSONObject().put("continuation", tok)) }.getOrNull() ?: break
-            val fresh = tracksIn(more)
-            if (fresh.isEmpty()) break
-            addTracks(fresh)
-            cur = more
-        }
         return out
     }
 

@@ -60,26 +60,26 @@ fun String.thumbnailFor(px: Int): String {
  * The URI is only a placeholder ("watch?v=ID"): PlaybackService swaps it for the real, short-lived
  * audio stream URL at the moment ExoPlayer needs it, so queued songs never hold an expired link.
  */
-fun Track.toMediaItem(): MediaItem =
-    MediaItem.Builder()
+fun Track.toMediaItem(): MediaItem {
+    val metadata = MediaMetadata.Builder()
+        .setTitle(title)
+        .setArtist(artist)
+        .setArtworkUri(if (thumb.isNotEmpty()) Uri.parse(thumb) else null)
+        .setExtras(Bundle().apply {
+            putLong("dur", durationSec)
+            putString("local", local)
+            putBoolean("queued", queued)
+            putBoolean("queuedEnd", queuedEnd)
+            putBoolean("autoplay", autoplay)
+            putBoolean("suggested", suggested)
+        })
+    if (durationSec > 0) metadata.setDurationMs(durationSec * 1000)
+    return MediaItem.Builder()
         .setMediaId(id)
         .setUri(if (local.isNotEmpty()) local else WATCH_URL + id)
-        .setMediaMetadata(
-            MediaMetadata.Builder()
-                .setTitle(title)
-                .setArtist(artist)
-                .setArtworkUri(if (thumb.isNotEmpty()) Uri.parse(thumb) else null)
-                .setExtras(Bundle().apply {
-                    putLong("dur", durationSec)
-                    putString("local", local)
-                    putBoolean("queued", queued)
-                    putBoolean("queuedEnd", queuedEnd)
-                    putBoolean("autoplay", autoplay)
-                    putBoolean("suggested", suggested)
-                })
-                .build()
-        )
+        .setMediaMetadata(metadata.build())
         .build()
+}
 
 fun MediaItem.toTrack(): Track =
     Track(

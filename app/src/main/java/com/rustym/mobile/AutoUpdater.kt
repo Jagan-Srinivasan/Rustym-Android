@@ -33,18 +33,15 @@ object AutoUpdater {
         private set
     var status by mutableStateOf<String?>(null)
         private set
-    var progress by mutableStateOf<Int?>(null)
-        private set
 
     fun init(context: Context) {
-        // On by default: new installs check, download and install updates in the background.
-        enabled = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).getBoolean(KEY, true)
+        enabled = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).getBoolean(KEY, false)
     }
 
     fun setEnabled(context: Context, value: Boolean) {
         enabled = value
         context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit().putBoolean(KEY, value).apply()
-        if (!value) { status = null; progress = null }
+        if (!value) status = null
     }
 
     /**
@@ -54,7 +51,6 @@ object AutoUpdater {
     suspend fun run(context: Context): String {
         if (busy) return "An update is already in progress…"
         busy = true
-        progress = null
         try {
             val versionName = context.packageManager.getPackageInfo(context.packageName, 0).versionName.orEmpty()
             status = "Checking for updates…"
@@ -73,10 +69,8 @@ object AutoUpdater {
 
             status = "Downloading Rustym ${latest.tag.removePrefix("v")}…"
             val apk = downloadApk(context, latest.apkUrl) { pct ->
-                progress = pct
                 if (pct != null) status = "Downloading… $pct%"
             } ?: return "Download failed - check your connection.".also { status = it }
-            progress = null
 
             status = "Ready to install - confirm in the dialog…"
             val staged = withContext(Dispatchers.IO) { runCatching { stageInstall(context, apk) } }
@@ -87,7 +81,6 @@ object AutoUpdater {
             }
             return "Rustym ${latest.tag.removePrefix("v")} is ready - tap Install in the dialog."
         } finally {
-            progress = null
             busy = false
         }
     }
@@ -135,16 +128,9 @@ object AutoUpdater {
     private fun stageInstall(context: Context, apk: File) {
         val appContext = context.applicationContext
         val installer = appContext.packageManager.packageInstaller
-        val params = PackageInstaller.SessionParams(PackageInstaller.SessionParams.MODE_FULL_INSTALL).apply {
-            // Self-update: with UPDATE_PACKAGES_WITHOUT_USER_ACTION in the manifest, Android 12+
-            // installs the update without the system prompt (and its Play Protect scan).
-            setAppPackageName(appContext.packageName)
-            setSize(apk.length())
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-                setRequireUserAction(PackageInstaller.SessionParams.USER_ACTION_NOT_REQUIRED)
-            }
-        }
-        val sessionId = installer.createSession(params)
+        val sessionId = installer.createSession(
+            PackageInstaller.SessionParams(PackageInstaller.SessionParams.MODE_FULL_INSTALL)
+        )
         val session = installer.openSession(sessionId)
         try {
             apk.inputStream().use { input ->

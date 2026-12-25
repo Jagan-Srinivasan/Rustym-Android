@@ -196,7 +196,7 @@ internal object SearchJson {
             val v = str(pid, "videoId")
             if (v != null) return v
         }
-        str(obj(obj(playEndpoint(row), "watchEndpoint"), "videoId"))?.let { return it }
+        str(obj(playEndpoint(row), "watchEndpoint"), "videoId")?.let { return it }
         return str(obj(obj(flexRuns(row, 0)?.firstOrNull(), "navigationEndpoint"), "watchEndpoint"), "videoId")
     }
 

@@ -7,6 +7,7 @@ package com.rustym.mobile.data
 data class SearchScreenState(
     val searchType: SearchType = SearchType.ALL,
     val top: SearchCard? = null,
+    val topSubtitle: String = "",
     val topSongs: List<Track> = emptyList(),
     val searchSongsResult: List<Track> = emptyList(),
     val searchVideosResult: List<Track> = emptyList(),
@@ -38,7 +39,7 @@ data class SearchScreenState(
     /** The playable rows on screen for selection mode (mirrors Limusic's rowTracks). */
     fun rowTracks(): List<Track> =
         when (searchType) {
-            SearchType.ALL -> (topSongs + searchSongsResult.take(ALL_SONGS)).distinctBy { it.id }
+            SearchType.ALL -> topSongs + searchSongsResult.take(ALL_SONGS)
             SearchType.SONGS -> searchSongsResult
             SearchType.VIDEOS -> searchVideosResult
             else -> emptyList()

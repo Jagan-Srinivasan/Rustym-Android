@@ -24,6 +24,11 @@ data class PlaylistCard(val browseId: String, val title: String, val sub: String
 object Ytm {
     private const val ORIGIN = "https://music.youtube.com"
 
+    // Exact values Limusic's WEB_REMIX client sends (YouTubeClient.WEB_REMIX).
+    private const val LIMUSIC_CLIENT_VERSION = "1.20260304.03.00"
+    private const val LIMUSIC_USER_AGENT =
+        "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/140.0.0.0 Safari/537.36"
+
     // Shared with Yt: one connection pool (HTTP/2, gzip, brotli) for all YouTube calls.
     private val http get() = Yt.http
 
@@ -54,30 +59,42 @@ object Ytm {
     // ------------------------------------------------------------ transport
 
     @Throws(IOException::class)
-    fun call(endpoint: String, extra: JSONObject = JSONObject(), query: String = "", authRequired: Boolean = false): JSONObject {
+    fun call(
+        endpoint: String,
+        extra: JSONObject = JSONObject(),
+        query: String = "",
+        authRequired: Boolean = false,
+        limusic: Boolean = false,
+        signIn: Boolean = true,
+    ): JSONObject {
         val vals = Auth.cookies()
-        val logged = Auth.loggedIn
-        if (authRequired && !logged) throw IOException("Not signed in - please sign in again")
-        val ver = clientVersion()
-        val body = JSONObject().put(
-            "context",
-            JSONObject().put(
-                "client",
-                JSONObject().put("clientName", "WEB_REMIX").put("clientVersion", ver).put("hl", "en").put("gl", region()),
-            ),
-        )
+        val logged = Auth.loggedIn && signIn
+        if (authRequired && !Auth.loggedIn) throw IOException("Not signed in - please sign in again")
+        val ver = if (limusic) LIMUSIC_CLIENT_VERSION else clientVersion()
+        // Limusic defaults: gl = "US", hl = "en" (DataStore location "US", language "en-US").
+        val gl = if (limusic) "US" else region()
+        val client =
+            JSONObject()
+                .put("clientName", "WEB_REMIX")
+                .put("clientVersion", ver)
+                .put("hl", "en")
+                .put("gl", gl)
+        if (limusic) client.put("userAgent", LIMUSIC_USER_AGENT)
+        val body = JSONObject().put("context", JSONObject().put("client", client))
         extra.keys().forEach { body.put(it, extra.get(it)) }
 
         val rb = Request.Builder()
             .url("$ORIGIN/youtubei/v1/$endpoint?prettyPrint=false$query")
             .post(body.toString().toRequestBody("application/json".toMediaType()))
-            .header("User-Agent", Yt.USER_AGENT)
+            .header("User-Agent", if (limusic) LIMUSIC_USER_AGENT else Yt.USER_AGENT)
             .header("Accept", "*/*")
             .header("Origin", ORIGIN)
             .header("X-Origin", ORIGIN)
             .header("Referer", "$ORIGIN/")
-            .header("X-Youtube-Client-Name", "67")
+            .header("X-Youtube-Client-Name", if (limusic) "1" else "67")
             .header("X-Youtube-Client-Version", ver)
+        // Limusic's ytClient sends this header on every request.
+        if (limusic) rb.header("X-Goog-Api-Format-Version", "1")
         if (logged) {
             val cookie = vals.entries.joinToString("; ") { "${it.key}=${it.value}" } +
                 if (vals.containsKey("SOCS")) "" else "; SOCS=CAI"
@@ -294,47 +311,70 @@ object Ytm {
     @Throws(IOException::class)
     fun search(query: String): List<Track> = searchSongs(query)
 
-    private const val SONG_FILTER_PARAMS = "EgWKAQIIAWoKEAkQBRAKEAMQBA=="
-    private const val PLAYLIST_FILTER_PARAMS = "EgeKAQQoADgBagwQDhAKEAMQBRAJEAQ="
-    private const val VIDEO_FILTER_PARAMS = "EgWKAQIQAWoKEAkQChAFEAMQBA=="
-    private const val ALBUM_FILTER_PARAMS = "EgWKAQIYAWoKEAkQChAFEAMQBA=="
-    private const val ARTIST_FILTER_PARAMS = "EgWKAQIgAWoKEAkQChAFEAMQBA=="
+    // Limusic YouTube.SearchFilter values, byte for byte.
+    private const val SONG_FILTER_PARAMS = "EgWKAQIIAWoKEAkQBRAKEAMQBA%3D%3D"
+    private const val PLAYLIST_FILTER_PARAMS = "EgeKAQQoADgBagwQDhAKEAMQBRAJEAQ%3D"
+    private const val VIDEO_FILTER_PARAMS = "EgWKAQIQAWoKEAkQChAFEAMQBA%3D%3D"
+    private const val ALBUM_FILTER_PARAMS = "EgWKAQIYAWoKEAkQChAFEAMQBA%3D%3D"
+    private const val ARTIST_FILTER_PARAMS = "EgWKAQIgAWoKEAkQChAFEAMQBA%3D%3D"
     private const val COMMUNITY_PLAYLIST_FILTER_PARAMS = "EgeKAQQoAEABagoQAxAEEAoQCRAF"
-    private const val PODCAST_FILTER_PARAMS = "EgWKAQJQAWoIEBAQERADEBU="
+    private const val PODCAST_FILTER_PARAMS = "EgWKAQJQAWoIEBAQERADEBU%3D"
 
-    /** Songs-only search through InnerTube (same filter and order as YouTube Music's Songs tab). */
-    @Throws(IOException::class)
-    fun searchSongs(query: String, limit: Int = 40): List<Track> {
-        val q = query.trim()
-        if (q.isEmpty()) return emptyList()
-        val resp = call("search", JSONObject().put("query", q).put("params", SONG_FILTER_PARAMS))
-        val out = ArrayList<Track>()
-        val seen = HashSet<String>()
-        fun addTracks(rows: List<Track>) {
-            for (t in rows) {
-                if (t.id.isBlank() || !seen.add(t.id)) continue
-                out += t
-                if (out.size >= limit) return
-            }
-        }
-        addTracks(tracksIn(resp))
-        return out
+    /** Limusic YouTube.search: one filtered page, sent with Limusic's WEB_REMIX request exactly. */
+    private fun searchResponse(query: String, params: String?): JSONObject {
+        val extra = JSONObject().put("query", query)
+        if (params != null) extra.put("params", params)
+        return call("search", extra, limusic = true)
     }
 
-    /** Videos-only search through InnerTube (same filter and order as YouTube Music's Videos tab). */
-    @Throws(IOException::class)
-    fun searchVideos(query: String, limit: Int = 40): List<Track> {
-        val q = query.trim()
-        if (q.isEmpty()) return emptyList()
-        val resp = call("search", JSONObject().put("query", q).put("params", VIDEO_FILTER_PARAMS))
-        val out = ArrayList<Track>()
-        val seen = HashSet<String>()
-        for (t in tracksIn(resp)) {
-            if (t.id.isBlank() || !seen.add(t.id)) continue
-            out += t
-            if (out.size >= limit) break
+    private fun LmSongItem.toTrack() = Track(
+        id = id,
+        title = title,
+        artist = artists.joinToString(", ") { it.name },
+        thumb = thumbnail,
+        durationSec = durationSec ?: 0L,
+    )
+
+    private fun albumSubtitle(artists: List<LmArtist>, year: Int?): String =
+        listOf(artists.joinToString(", ") { it.name }, year?.toString().orEmpty())
+            .filter { it.isNotBlank() }
+            .joinToString(" • ")
+
+    private fun LmAlbumItem.toCard() = SearchCard("Album", browseId, title, albumSubtitle(artists, year), thumbnail)
+    private fun LmArtistItem.toCard() = SearchCard("Artist", id, title, "", thumbnail)
+    private fun LmPlaylistItem.toCard() = SearchCard("Playlist", id, title, author.name, thumbnail)
+    private fun LmPodcastItem.toCard() = SearchCard("Podcast", id, title, author.name, thumbnail)
+
+    /** Limusic parseSearchSong: every row must be a SongItem; server order, no local ranking. */
+    private fun filteredSongs(query: String, params: String): List<LmSongItem> {
+        val resp = searchResponse(query, params)
+        return SearchJson.filteredItems(resp).map { item ->
+            item as? LmSongItem ?: throw IOException("Search returned a non-song row")
         }
-        return out
+    }
+
+    /** Limusic parseSearchVideo: every row must be a SongItem; server order. */
+    private fun filteredVideos(query: String, params: String): List<Track> {
+        val resp = searchResponse(query, params)
+        return SearchJson.filteredItems(resp).map { item ->
+            (item as? LmSongItem ?: throw IOException("Search returned a non-video row")).toTrack()
+        }
+    }
+
+    /** Songs-only search through InnerTube: same filter and order as Limusic. */
+    @Throws(IOException::class)
+    fun searchSongs(query: String, limit: Int = Int.MAX_VALUE): List<Track> {
+        if (query.isEmpty()) return emptyList()
+        val tracks = filteredSongs(query, SONG_FILTER_PARAMS).map { it.toTrack() }
+        return if (limit == Int.MAX_VALUE) tracks else tracks.take(limit)
+    }
+
+    /** Videos-only search through InnerTube: same filter and order as Limusic. */
+    @Throws(IOException::class)
+    fun searchVideos(query: String, limit: Int = Int.MAX_VALUE): List<Track> {
+        if (query.isEmpty()) return emptyList()
+        val tracks = filteredVideos(query, VIDEO_FILTER_PARAMS)
+        return if (limit == Int.MAX_VALUE) tracks else tracks.take(limit)
     }
 
     /** Public playlist cards from an InnerTube playlist search, without NewPipe's page parse. */
@@ -406,125 +446,58 @@ object Ytm {
         return out
     }
 
-    // ------------------------------------------------------------ Limusic-style search
+    // ------------------------------------------------------------ Limusic-exact search
 
-    /** YouTube Music's unfiltered "All" tab: top result, songs and category shelves, in server order. */
+    /** Limusic getSearchDataAll/getSearchDataSong? No: unfiltered "All" tab, exact parse. */
     @Throws(IOException::class)
     fun searchAll(query: String): SearchAll {
-        val q = query.trim()
-        if (q.isEmpty()) return SearchAll()
-        val resp = call("search", JSONObject().put("query", q))
-        val card = findAll(resp, "musicCardShelfRenderer").firstOrNull() as? JSONObject
-        var top: SearchCard? = null
-        var topSongs = emptyList<Track>()
-        if (card != null) {
-            val head = findAll(card, "musicCardShelfHeaderBasicRenderer").firstOrNull() as? JSONObject
-            val titleNode = head ?: card
-            val title = runsText(titleNode.optJSONObject("title")).ifEmpty { runsText(card.optJSONObject("title")) }
-            val sub = runsText(titleNode.optJSONObject("subtitle")).ifEmpty { runsText(card.optJSONObject("subtitle")) }
-            val thumb = thumbOf(titleNode).ifEmpty { thumbOf(card) }
-            // Use only the card's own navigation endpoint. Searching the whole card node
-            // can pick a videoId or browseId from one of the related rows below it.
-            fun cardNav(n: JSONObject?): JSONObject? {
-                val t = n?.optJSONObject("title")
-                val runs = t?.optJSONArray("runs")
-                val firstNav = runs?.optJSONObject(0)?.optJSONObject("navigationEndpoint")
-                if (firstNav != null) return firstNav
-                n?.optJSONObject("onTap")?.let { return it }
-                n?.optJSONObject("navigationEndpoint")?.let { return it }
-                return null
+        if (query.isEmpty()) return SearchAll()
+        val resp = searchResponse(query, null)
+        val page = SearchJson.toSearchAllPage(resp)
+        val top =
+            when (val t = page.top) {
+                is LmSongItem -> SearchCard("Song", t.id, t.title, "", t.thumbnail)
+                is LmAlbumItem -> SearchCard("Album", t.browseId, t.title, "", t.thumbnail)
+                is LmArtistItem -> SearchCard("Artist", t.id, t.title, "", t.thumbnail)
+                else -> null
             }
-            val nav = cardNav(titleNode) ?: cardNav(card)
-            val vid = (ptr(nav, "watchEndpoint", "videoId") as? String)
-            val bid = (ptr(nav, "browseEndpoint", "browseId") as? String) ?: navBrowse(titleNode) ?: navBrowse(card)
-            val pageType = (ptr(nav, "browseEndpointContextSupportedConfigs", "musicConfig", "pageType") as? String)
-                ?: firstStr(titleNode, "pageType")
-                ?: firstStr(card, "pageType")
-            val kind = when {
-                vid != null -> "Song"
-                bid != null && bid.startsWith("UC") -> "Artist"
-                pageType.orEmpty().contains("ALBUM", ignoreCase = true) -> "Album"
-                bid != null -> "Playlist"
-                else -> ""
-            }
-            val id = if (kind == "Song") vid else bid
-            if (title.isNotEmpty() && id != null && kind.isNotEmpty()) {
-                top = SearchCard(kind, id, title, sub, thumb)
-            }
-            topSongs = tracksIn(card)
-                .distinctBy { it.id }
-                .map { song ->
-                    if (song.artist.isBlank() && top?.kind == "Artist") song.copy(artist = top.title) else song
-                }
-                .take(3)
-        }
-
-        val songs = ArrayList<Track>()
-        val albums = ArrayList<SearchCard>()
-        val artists = ArrayList<SearchCard>()
-        val playlists = ArrayList<SearchCard>()
-        val videos = ArrayList<Track>()
-        val seenSongs = HashSet<String>()
-        val seenAlbums = HashSet<String>()
-        val seenArtists = HashSet<String>()
-        val seenPlaylists = HashSet<String>()
-        val seenVideos = HashSet<String>()
-        fun addRow(row: JSONObject) {
-            val track = trackFromRow(row)
-            if (track != null) {
-                if (seenSongs.add(track.id)) songs += track
-                return
-            }
-            val c = cardFromRow(row) ?: return
-            when (c.kind) {
-                "Album" -> if (seenAlbums.add(c.id)) albums += c
-                "Artist" -> if (seenArtists.add(c.id)) artists += c
-                "Playlist" -> if (seenPlaylists.add(c.id)) playlists += c
-                "Video" -> if (seenVideos.add(c.id)) videos += c.asTrack
-            }
-        }
-        val shelves = findAll(resp, "musicShelfRenderer")
-        if (shelves.isEmpty()) {
-            for (any in findAll(resp, "musicResponsiveListItemRenderer")) (any as? JSONObject)?.let(::addRow)
-        } else {
-            for (s in shelves) {
-                val sh = s as? JSONObject ?: continue
-                val shelfTitle = runsText(sh.optJSONObject("title")?.optJSONObject("musicShelfTitleRenderer")?.optJSONObject("title"))
-                    .ifEmpty { sh.optJSONObject("title")?.let(::runsText).orEmpty() }
-                val videoShelf = shelfTitle.contains("video", ignoreCase = true)
-                val rows = sh.optJSONArray("contents") ?: continue
-                for (i in 0 until rows.length()) {
-                    val row = rows.optJSONObject(i)?.optJSONObject("musicResponsiveListItemRenderer") ?: continue
-                    if (videoShelf) {
-                        val t = trackFromRow(row)
-                        if (t != null && seenVideos.add(t.id)) videos += t else addRow(row)
-                    } else addRow(row)
-                }
-            }
-        }
-        return SearchAll(top, topSongs, songs, albums, artists, playlists, videos)
+        return SearchAll(
+            top = top,
+            topSubtitle = page.topSubtitle.orEmpty(),
+            topSongs = page.topSongs.map { it.toTrack() },
+            albums = page.items.filterIsInstance<LmAlbumItem>().map { it.toCard() },
+            artists = page.items.filterIsInstance<LmArtistItem>().map { it.toCard() },
+            playlists = page.items.filterIsInstance<LmPlaylistItem>().map { it.toCard() },
+        )
     }
 
-    /** Filtered search for a single category tab (Albums, Artists, Playlists, Videos). */
+    /** Limusic YouTube.search + parseSearchAlbum/Artist/Playlist/Podcast; order unchanged. */
     @Throws(IOException::class)
-    fun searchCards(query: String, params: String, kind: String, limit: Int = 30): List<SearchCard> {
-        val q = query.trim()
-        if (q.isEmpty()) return emptyList()
-        val resp = call("search", JSONObject().put("query", q).put("params", params))
-        val out = ArrayList<SearchCard>()
-        val seen = HashSet<String>()
-        for (any in findAll(resp, "musicResponsiveListItemRenderer")) {
-            val r = any as? JSONObject ?: continue
-            val c = cardFromRow(r, forceKind = kind) ?: continue
-            if (seen.add(c.id)) out += c
-            if (out.size >= limit) break
-        }
-        return out
+    fun searchCards(query: String, params: String, kind: String, limit: Int = Int.MAX_VALUE): List<SearchCard> {
+        if (query.isEmpty()) return emptyList()
+        val resp = searchResponse(query, params)
+        val cards: List<SearchCard> =
+            if (kind == "Podcast") {
+                SearchJson.filteredPodcasts(resp).map { it.toCard() }
+            } else {
+                val items = SearchJson.filteredItems(resp)
+                when (kind) {
+                    "Album" -> items.map { (it as? LmAlbumItem ?: throw IOException("Search returned a non-album row")).toCard() }
+                    "Artist" -> items.map { (it as? LmArtistItem ?: throw IOException("Search returned a non-artist row")).toCard() }
+                    "Playlist" -> items.map { (it as? LmPlaylistItem ?: throw IOException("Search returned a non-playlist row")).toCard() }
+                    "Video" -> items.map {
+                        val t = it as? LmSongItem ?: throw IOException("Search returned a non-video row")
+                        SearchCard("Video", t.id, t.title, t.artists.joinToString(", ") { a -> a.name }, t.thumbnail)
+                    }
+                    else -> emptyList()
+                }
+            }
+        return if (limit == Int.MAX_VALUE) cards else cards.take(limit)
     }
 
     /** Filtered results for one Search screen tab, preserving YouTube Music's order. */
     @Throws(IOException::class)
-    fun searchCategory(query: String, category: String, limit: Int = 30): List<SearchCard> = when (category) {
+    fun searchCategory(query: String, category: String, limit: Int = Int.MAX_VALUE): List<SearchCard> = when (category) {
         "Songs" -> searchSongs(query, limit).map { SearchCard("Song", it.id, it.title, it.artist, it.thumb) }
         "Videos" -> searchCards(query, VIDEO_FILTER_PARAMS, "Video", limit)
         "Albums" -> searchCards(query, ALBUM_FILTER_PARAMS, "Album", limit)
@@ -534,32 +507,22 @@ object Ytm {
         else -> emptyList()
     }
 
-    /** Live suggestions: text queries plus the suggested songs/artists/albums/playlists above them. */
+    /** Live suggestions, exactly Limusic's two sections: text queries, then YouTube items. */
     @Throws(IOException::class)
     fun searchSuggestionsRich(input: String): SearchSuggestions {
-        if (input.isBlank()) return SearchSuggestions()
-        val json = call("music/get_search_suggestions", JSONObject().put("input", input.trim()))
-        val contents = json.optJSONArray("contents") ?: return SearchSuggestions()
-        val queries = ArrayList<String>()
-        val items = ArrayList<SearchCard>()
-        for (i in 0 until contents.length()) {
-            val section = contents.optJSONObject(i)?.optJSONObject("searchSuggestionsSectionRenderer") ?: continue
-            val list = section.optJSONArray("contents") ?: continue
-            for (j in 0 until list.length()) {
-                val entry = list.optJSONObject(j) ?: continue
-                entry.optJSONObject("searchSuggestionRenderer")?.let { s ->
-                    val fromEndpoint = s.optJSONObject("navigationEndpoint")?.optJSONObject("searchEndpoint")
-                        ?.optString("query")?.trim()?.takeIf { it.isNotEmpty() }
-                    val text = fromEndpoint ?: s.optJSONObject("suggestion")?.optJSONArray("runs")
-                        ?.let { runs -> (0 until runs.length()).joinToString("") { k -> runs.optJSONObject(k)?.optString("text").orEmpty() } }
-                        ?.trim()
-                    if (!text.isNullOrBlank() && !queries.contains(text)) queries += text
-                }
-                entry.optJSONObject("musicResponsiveListItemRenderer")?.let { row ->
-                    cardFromRow(row)?.let { c -> if (items.none { it.id == c.id }) items += c }
+        if (input.isEmpty()) return SearchSuggestions()
+        // Limusic getSearchSuggestions uses ytClient(WEB_REMIX) with setLogin=false.
+        val json = call("music/get_search_suggestions", JSONObject().put("input", input), limusic = true, signIn = false)
+        val queries = SearchJson.suggestionQueries(json)
+        val items =
+            SearchJson.suggestionItems(json).mapNotNull { (kind, item) ->
+                when (item) {
+                    is LmSongItem -> SearchCard(kind, item.id, item.title, item.artists.joinToString(", ") { a -> a.name }, item.thumbnail)
+                    is LmArtistItem -> item.toCard()
+                    is LmAlbumItem -> item.toCard()
+                    else -> null
                 }
             }
-        }
         return SearchSuggestions(queries, items)
     }
 
@@ -622,7 +585,13 @@ object Ytm {
     fun liked(): List<Track> = fetchTracks("VLLM", 2000)
 
     @Throws(IOException::class)
-    fun playlistTracks(browseId: String): List<Track> = fetchTracks(browseId, 2000)
+    fun playlistTracks(browseId: String): List<Track> {
+        // Search playlist cards carry Limusic's bare id ("VL" stripped); browse needs it back.
+        val id =
+            if (browseId.startsWith("VL") || browseId.startsWith("MPRE") || browseId.startsWith("MPSP")) browseId
+            else "VL$browseId"
+        return fetchTracks(id, 2000)
+    }
 
     @Throws(IOException::class)
     fun libraryPlaylists(): List<PlaylistCard> {

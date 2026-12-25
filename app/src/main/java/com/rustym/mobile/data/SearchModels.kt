@@ -12,15 +12,14 @@ data class SearchCard(
     val asPlaylist: PlaylistCard get() = PlaylistCard(id, title, subtitle, thumb)
 }
 
-/** YouTube Music's unfiltered "All" search response, in the server's own order. */
+/** Limusic SearchAllResult: top result, its subtitle line, up to 3 top songs, albums, artists, playlists. */
 data class SearchAll(
     val top: SearchCard? = null,
+    val topSubtitle: String = "",
     val topSongs: List<Track> = emptyList(),
-    val songs: List<Track> = emptyList(),
     val albums: List<SearchCard> = emptyList(),
     val artists: List<SearchCard> = emptyList(),
     val playlists: List<SearchCard> = emptyList(),
-    val videos: List<Track> = emptyList(),
 )
 
 /** Live suggestions: text queries plus the entity rows YouTube Music shows above them. */

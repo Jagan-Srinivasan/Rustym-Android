@@ -875,6 +875,7 @@ private fun SearchSongRow(
 @Composable
 private fun TopSearchResultCard(
     card: SearchCard,
+    subtitle: String = card.subtitle,
     songs: List<Track> = emptyList(),
     onClick: (SearchCard) -> Unit,
     onPlay: ((SearchCard) -> Unit)? = null,
@@ -944,9 +945,9 @@ private fun TopSearchResultCard(
                             fontWeight = FontWeight.Bold,
                         ),
                     )
-                    if (card.subtitle.isNotBlank()) {
+                    if (subtitle.isNotBlank()) {
                         Text(
-                            card.subtitle,
+                            subtitle,
                             color = Dim,
                             maxLines = 2,
                             overflow = TextOverflow.Ellipsis,
@@ -1325,7 +1326,7 @@ fun SearchScreen(vm: PlayerVM, searchVm: SearchViewModel = viewModel()) {
         if (selectedIds[t.id] == true) selectedIds.remove(t.id) else selectedIds[t.id] = true
     }
 
-    fun doSearch(q: String = query.trim()) {
+    fun doSearch(q: String = query) {
         if (q.isEmpty()) return
         query = q
         submittedQuery = q
@@ -1529,6 +1530,7 @@ fun SearchScreen(vm: PlayerVM, searchVm: SearchViewModel = viewModel()) {
                                     if (top != null && (top.kind == "Song" || top.kind == "Album" || top.kind == "Artist")) item {
                                         TopSearchResultCard(
                                             top,
+                                            subtitle = state.topSubtitle.ifEmpty { top.subtitle },
                                             songs = state.topSongs,
                                             onClick = { onCardClick(it) },
                                             onPlay = { c ->

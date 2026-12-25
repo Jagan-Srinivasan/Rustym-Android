@@ -12,10 +12,11 @@ import kotlinx.coroutines.flow.flowOn
 internal class SearchRepositoryImpl : SearchRepository {
 
     private companion object {
-        const val ALBUM_FILTER_PARAMS = "EgWKAQIYAWoKEAkQChAFEAMQBA=="
-        const val ARTIST_FILTER_PARAMS = "EgWKAQIgAWoKEAkQChAFEAMQBA=="
+        // Same strings Limusic's YouTube.SearchFilter holds (percent-encoded exactly).
+        const val ALBUM_FILTER_PARAMS = "EgWKAQIYAWoKEAkQChAFEAMQBA%3D%3D"
+        const val ARTIST_FILTER_PARAMS = "EgWKAQIgAWoKEAkQChAFEAMQBA%3D%3D"
         const val COMMUNITY_PLAYLIST_FILTER_PARAMS = "EgeKAQQoAEABagoQAxAEEAoQCRAF"
-        const val PODCAST_FILTER_PARAMS = "EgWKAQJQAWoIEBAQERADEBU="
+        const val PODCAST_FILTER_PARAMS = "EgWKAQJQAWoIEBAQERADEBU%3D"
     }
 
     override fun searchAll(query: String): Flow<Result<SearchAll>> = flow {

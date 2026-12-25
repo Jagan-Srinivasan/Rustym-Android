@@ -1810,8 +1810,8 @@ private fun UpdateCard() {
             }
         }
         Divider(color = Surface2, thickness = 1.dp)
-        // Hands-free updates: flip this on and Rustym checks, downloads and stages
-        // every future update in the background (one system "Install" tap to confirm).
+        // Hands-free updates: flip this on and Rustym checks, downloads and installs
+        // every future update in the background.
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
             Column(Modifier.weight(1f)) {
                 Text("Auto-update & install", style = MaterialTheme.typography.titleSmall)

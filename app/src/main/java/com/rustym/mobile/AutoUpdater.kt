@@ -18,8 +18,9 @@ import java.io.File
 /**
  * Hands-free updates: check GitHub, download the release APK and stage its
  * install through PackageInstaller. The system then shows the one-tap install
- * confirmation ("Install" / "Update"), which is Android's requirement for
- * sideloaded packages. The user grants "Install unknown apps" for Rustym once.
+ * confirmation ("Install" / "Update") on the first update. The user grants
+ * "Install unknown apps" for Rustym once; after a self-update, Android 12+
+ * installs later updates without the prompt.
  */
 object AutoUpdater {
     private const val PREFS = "rustym_settings"
@@ -128,9 +129,14 @@ object AutoUpdater {
     private fun stageInstall(context: Context, apk: File) {
         val appContext = context.applicationContext
         val installer = appContext.packageManager.packageInstaller
-        val sessionId = installer.createSession(
-            PackageInstaller.SessionParams(PackageInstaller.SessionParams.MODE_FULL_INSTALL)
-        )
+        val params = PackageInstaller.SessionParams(PackageInstaller.SessionParams.MODE_FULL_INSTALL).apply {
+            setAppPackageName(appContext.packageName)
+            setSize(apk.length())
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                setRequireUserAction(PackageInstaller.SessionParams.USER_ACTION_NOT_REQUIRED)
+            }
+        }
+        val sessionId = installer.createSession(params)
         val session = installer.openSession(sessionId)
         try {
             apk.inputStream().use { input ->

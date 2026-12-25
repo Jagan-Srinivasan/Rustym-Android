@@ -79,7 +79,6 @@ import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.rememberLazyGridState
 import androidx.compose.foundation.lazy.grid.items as gridItems
-import androidx.compose.foundation.lazy.grid.itemsIndexed as gridItemsIndexed
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.text.KeyboardActions
@@ -524,7 +523,7 @@ private fun SearchSectionHeader(
     action: (@Composable () -> Unit)? = null,
 ) {
     Row(
-        modifier = modifier.fillMaxWidth().padding(top = 12.dp, bottom = 4.dp),
+        modifier = modifier.fillMaxWidth().padding(top = 16.dp, bottom = 8.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Box(Modifier.size(6.dp).background(Accent, CircleShape))
@@ -568,34 +567,96 @@ private fun SearchChip(text: String, onClick: () -> Unit, onForget: (() -> Unit)
 private fun BrowseTile(
     label: String,
     icon: ImageVector,
-    height: Dp,
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
     thumb: String = "",
 ) {
     Surface(
         onClick = onClick,
-        modifier = modifier.height(height),
+        modifier = modifier.height(56.dp),
         shape = RoundedCornerShape(12.dp),
         color = Surface2,
     ) {
-        Column(Modifier.fillMaxSize()) {
+        Row(
+            Modifier.fillMaxSize().padding(start = 8.dp, end = 10.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
             if (thumb.isNotEmpty()) {
-                Art(thumb, 72.dp, modifier = Modifier.fillMaxWidth(), thumbPx = 200)
+                Art(thumb, 40.dp, corner = 10.dp, thumbPx = 160)
             } else {
                 Box(
-                    Modifier.fillMaxWidth().weight(1f),
+                    Modifier.size(40.dp).background(Accent.copy(alpha = 0.14f), RoundedCornerShape(10.dp)),
                     contentAlignment = Alignment.Center,
                 ) {
-                    Icon(icon, null, Modifier.size(18.dp), tint = Accent)
+                    Icon(icon, null, Modifier.size(20.dp), tint = Accent)
                 }
             }
             Text(
                 label,
-                Modifier.padding(horizontal = 8.dp, vertical = 6.dp),
-                style = MaterialTheme.typography.labelSmall,
+                Modifier.weight(1f),
+                style = MaterialTheme.typography.labelMedium,
+                color = MaterialTheme.colorScheme.onSurface,
                 maxLines = 2,
                 overflow = TextOverflow.Ellipsis,
+            )
+        }
+    }
+}
+
+/** Compact track row for the Trending Now list: aligned thumbnail, text and actions. */
+@Composable
+private fun TrendingRow(
+    t: Track,
+    isCurrent: Boolean,
+    isFav: Boolean,
+    onClick: () -> Unit,
+    onFav: () -> Unit,
+    onQueue: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    Row(
+        modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(10.dp))
+            .background(if (isCurrent) Accent.copy(alpha = 0.10f) else Color.Transparent)
+            .clickable(onClick = onClick)
+            .padding(horizontal = 16.dp, vertical = 5.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(12.dp),
+    ) {
+        Box(Modifier.size(42.dp)) {
+            Art(t.thumb, 42.dp, corner = 8.dp, thumbPx = 144)
+            if (isCurrent) {
+                Box(Modifier.fillMaxSize().background(Color.Black.copy(alpha = 0.35f), RoundedCornerShape(8.dp)))
+                PlayingBars(Modifier.align(Alignment.Center).size(16.dp))
+            }
+        }
+        Column(Modifier.weight(1f)) {
+            Text(
+                t.title,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                style = MaterialTheme.typography.bodyMedium,
+                color = if (isCurrent) Accent else MaterialTheme.colorScheme.onSurface,
+            )
+            Text(
+                listOfNotNull(t.artist.ifBlank { null }, if (t.durationSec > 0) fmtTime(t.durationSec * 1000) else null).joinToString(" • "),
+                color = Dim,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                style = MaterialTheme.typography.bodySmall,
+            )
+        }
+        IconButton(onClick = onQueue, modifier = Modifier.size(32.dp)) {
+            Icon(Icons.Filled.PlaylistAdd, "Add to queue", Modifier.size(18.dp), tint = Dim)
+        }
+        IconButton(onClick = onFav, modifier = Modifier.size(32.dp)) {
+            Icon(
+                if (isFav) Icons.Filled.Favorite else Icons.Filled.FavoriteBorder,
+                if (isFav) "Remove from favourites" else "Add to favourites",
+                Modifier.size(18.dp),
+                tint = if (isFav) Accent else Dim,
             )
         }
     }
@@ -1405,7 +1466,7 @@ fun SearchScreen(vm: PlayerVM, searchVm: SearchViewModel = viewModel()) {
             OutlinedTextField(
                 value = query,
                 onValueChange = { onQueryChange(it) },
-                modifier = Modifier.fillMaxWidth().padding(horizontal = horizontal, vertical = 12.dp).height(52.dp)
+                modifier = Modifier.fillMaxWidth().padding(horizontal = horizontal, vertical = 8.dp).height(48.dp)
                     .focusRequester(focusRequester),
                 placeholder = {
                     AnimatedContent(
@@ -1431,7 +1492,7 @@ fun SearchScreen(vm: PlayerVM, searchVm: SearchViewModel = viewModel()) {
                 textStyle = MaterialTheme.typography.bodyLarge,
                 keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
                 keyboardActions = KeyboardActions(onSearch = { doSearch() }),
-                shape = RoundedCornerShape(28.dp),
+                shape = RoundedCornerShape(24.dp),
                 colors = OutlinedTextFieldDefaults.colors(
                     focusedBorderColor = Accent,
                     unfocusedBorderColor = Surface2,
@@ -1678,73 +1739,94 @@ fun SearchScreen(vm: PlayerVM, searchVm: SearchViewModel = viewModel()) {
                     }
                 }
                 else -> LazyColumn(
-                    modifier = Modifier.weight(1f),
+                    modifier = Modifier.weight(1f).fillMaxWidth(),
                     contentPadding = PaddingValues(bottom = 16.dp),
                 ) {
                     if (recent.isNotEmpty()) {
-                        item { SearchSectionHeader("Recent searches", Modifier.padding(horizontal = horizontal)) {
-                            TextButton(
-                                onClick = { clearRecent() },
-                                contentPadding = PaddingValues(horizontal = 8.dp, vertical = 0.dp),
-                            ) { Text("Clear", color = Dim, style = MaterialTheme.typography.labelLarge) }
-                        } }
-                        item {
-                            Row(
-                                Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(horizontal = horizontal),
+                        item(key = "recent-header") {
+                            SearchSectionHeader("Recent searches", Modifier.padding(horizontal = horizontal)) {
+                                TextButton(
+                                    onClick = { clearRecent() },
+                                    contentPadding = PaddingValues(horizontal = 8.dp, vertical = 0.dp),
+                                    modifier = Modifier.height(32.dp),
+                                ) { Text("Clear", color = Dim, style = MaterialTheme.typography.labelLarge) }
+                            }
+                        }
+                        item(key = "recent-row") {
+                            LazyRow(
+                                modifier = Modifier.fillMaxWidth(),
+                                contentPadding = PaddingValues(horizontal = horizontal),
                                 horizontalArrangement = Arrangement.spacedBy(8.dp),
                             ) {
-                                recent.forEach { q -> SearchChip(q, { doSearch(q) }, { forgetRecent(q) }) }
-                            }
-                        }
-                    }
-                    item {
-                        SearchSectionHeader("Browse", Modifier.padding(horizontal = horizontal)) {
-                            TextButton(
-                                onClick = { browseExpanded = !browseExpanded },
-                                contentPadding = PaddingValues(horizontal = 8.dp, vertical = 0.dp),
-                            ) {
-                                Text(if (browseExpanded) "Show less" else "See All", color = Accent, style = MaterialTheme.typography.labelLarge)
-                            }
-                        }
-                    }
-                    item {
-                        val cards = if (browseExpanded) browseCards else browseCards.take(4)
-                        val cols = if (wide) 4 else 2
-                        val rows = (cards.size + cols - 1) / cols
-                        val tileHeight = if (wide) 104.dp else 96.dp
-                        val gridHeight = (rows * (tileHeight.value.toInt() + 6)).dp
-                        if (cards.isNotEmpty()) {
-                            LazyVerticalGrid(
-                                columns = GridCells.Fixed(cols),
-                                modifier = Modifier.fillMaxWidth().padding(horizontal = horizontal).height(gridHeight),
-                                verticalArrangement = Arrangement.spacedBy(6.dp),
-                                horizontalArrangement = Arrangement.spacedBy(6.dp),
-                                userScrollEnabled = false,
-                            ) {
-                                gridItemsIndexed(cards, key = { i, c -> "${c.id}-${c.title}-$i" }) { index, card ->
-                                    BrowseTile(
-                                        label = card.title,
-                                        icon = BrowseIcons[index % BrowseIcons.size],
-                                        height = tileHeight,
-                                        thumb = card.thumb,
-                                        onClick = { doSearch(card.title) },
-                                        modifier = Modifier.fillMaxWidth(),
-                                    )
+                                items(recent, key = { "recent-$it" }) { q ->
+                                    SearchChip(q, { doSearch(q) }, { forgetRecent(q) })
                                 }
                             }
                         }
                     }
-                    item { SearchSectionHeader("Trending now", Modifier.padding(horizontal = horizontal)) }
+                    item(key = "browse-header") {
+                        SearchSectionHeader("Browse", Modifier.padding(horizontal = horizontal)) {
+                            if (browseCards.size > (if (wide) 8 else 6)) {
+                                TextButton(
+                                    onClick = { browseExpanded = !browseExpanded },
+                                    contentPadding = PaddingValues(horizontal = 8.dp, vertical = 0.dp),
+                                    modifier = Modifier.height(32.dp),
+                                ) {
+                                    Text(if (browseExpanded) "Show less" else "See all", color = Accent, style = MaterialTheme.typography.labelLarge)
+                                }
+                            }
+                        }
+                    }
+                    item(key = "browse-grid") {
+                        val cols = if (wide) 4 else 2
+                        val limit = if (wide) 8 else 6
+                        val cards = if (browseExpanded) browseCards else browseCards.take(limit)
+                        if (cards.isNotEmpty()) {
+                            Column(
+                                Modifier.fillMaxWidth().padding(horizontal = horizontal),
+                                verticalArrangement = Arrangement.spacedBy(8.dp),
+                            ) {
+                                cards.chunked(cols).forEachIndexed { rowIndex, rowCards ->
+                                    Row(
+                                        Modifier.fillMaxWidth(),
+                                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                    ) {
+                                        rowCards.forEachIndexed { colIndex, card ->
+                                            val index = rowIndex * cols + colIndex
+                                            BrowseTile(
+                                                label = card.title,
+                                                icon = BrowseIcons[index % BrowseIcons.size],
+                                                thumb = card.thumb,
+                                                onClick = { doSearch(card.title) },
+                                                modifier = Modifier.weight(1f),
+                                            )
+                                        }
+                                        repeat(cols - rowCards.size) { Spacer(Modifier.weight(1f)) }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    item(key = "trending-header") {
+                        SearchSectionHeader("Trending now", Modifier.padding(horizontal = horizontal))
+                    }
                     val tr = trending
                     if (tr == null) {
-                        item {
+                        item(key = "trending-loading") {
                             Box(Modifier.fillMaxWidth().padding(20.dp), Alignment.Center) {
                                 CircularProgressIndicator(color = Accent, modifier = Modifier.size(26.dp), strokeWidth = 2.dp)
                             }
                         }
                     } else {
                         itemsIndexed(tr, key = { i, t -> "tr-$i-${t.id}" }) { i, t ->
-                            TrackRow(t, vm.current?.id == t.id, vm.isFavorite(t.id), { vm.play(tr, i) }, { vm.toggleFavorite(t) }, { vm.addToQueue(t) })
+                            TrendingRow(
+                                t,
+                                isCurrent = vm.current?.id == t.id,
+                                isFav = vm.isFavorite(t.id),
+                                onClick = { vm.play(tr, i) },
+                                onFav = { vm.toggleFavorite(t) },
+                                onQueue = { vm.addToQueue(t) },
+                            )
                         }
                     }
                 }

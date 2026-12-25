@@ -1,54 +1,69 @@
 package com.rustym.mobile.data
 
 /**
- * Search screen state mirroring Limusic's structure.
- * Holds all search result types and UI state.
+ * Search screen state mirroring Limusic's SearchScreenState.
+ * Immutable so Compose tracks changes reliably.
  */
 data class SearchScreenState(
-    /** Search type filter (All, Songs, Videos, Albums, Artists, Playlists, Podcasts) */
-    var searchType: SearchType = SearchType.ALL,
+    val searchType: SearchType = SearchType.ALL,
+    val top: SearchCard? = null,
+    val topSongs: List<Track> = emptyList(),
+    val searchSongsResult: List<Track> = emptyList(),
+    val searchVideosResult: List<Track> = emptyList(),
+    val searchAlbumsResult: List<SearchCard> = emptyList(),
+    val searchArtistsResult: List<SearchCard> = emptyList(),
+    val searchPlaylistsResult: List<SearchCard> = emptyList(),
+    val searchPodcastsResult: List<SearchCard> = emptyList(),
+    val suggestQueries: List<String> = emptyList(),
+    val suggestYTItems: List<SearchCard> = emptyList(),
+) {
+    /** Whether the active chip has anything to show (mirrors Limusic's hasResults). */
+    fun hasResults(): Boolean =
+        when (searchType) {
+            SearchType.ALL ->
+                top != null ||
+                    searchSongsResult.isNotEmpty() ||
+                    searchVideosResult.isNotEmpty() ||
+                    searchAlbumsResult.isNotEmpty() ||
+                    searchArtistsResult.isNotEmpty() ||
+                    searchPlaylistsResult.isNotEmpty()
+            SearchType.SONGS -> searchSongsResult.isNotEmpty()
+            SearchType.VIDEOS -> searchVideosResult.isNotEmpty()
+            SearchType.ALBUMS -> searchAlbumsResult.isNotEmpty()
+            SearchType.ARTISTS -> searchArtistsResult.isNotEmpty()
+            SearchType.PLAYLISTS -> searchPlaylistsResult.isNotEmpty()
+            SearchType.PODCASTS -> searchPodcastsResult.isNotEmpty()
+        }
 
-    /** Top result card from All search */
-    var top: SearchCard? = null,
+    /** The playable rows on screen for selection mode (mirrors Limusic's rowTracks). */
+    fun rowTracks(): List<Track> =
+        when (searchType) {
+            SearchType.ALL -> (topSongs + searchSongsResult.take(ALL_SONGS)).distinctBy { it.id }
+            SearchType.SONGS -> searchSongsResult
+            SearchType.VIDEOS -> searchVideosResult
+            else -> emptyList()
+        }
 
-    /** Songs from the All search top result */
-    var topSongs: List<Track> = emptyList(),
-
-    /** Songs search results ( Songs tab ) */
-    var searchSongsResult: List<Track> = emptyList(),
-
-    /** Videos search results ( Videos tab ) */
-    var searchVideosResult: List<Track> = emptyList(),
-
-    /** Albums search results ( Albums tab ) */
-    var searchAlbumsResult: List<SearchCard> = emptyList(),
-
-    /** Artists search results ( Artists tab ) */
-    var searchArtistsResult: List<SearchCard> = emptyList(),
-
-    /** Playlists search results ( Playlists tab ) */
-    var searchPlaylistsResult: List<SearchCard> = emptyList(),
-
-    /** Podcasts search results ( Podcasts tab ) */
-    var searchPodcastsResult: List<SearchCard> = emptyList(),
-
-    /** Live search suggestions (shown while typing) */
-    var suggestQueries: List<String> = emptyList(),
-
-    /** YouTube item suggestions (shown below search bar) */
-    var suggestYTItems: List<SearchCard> = emptyList(),
-
-    /** Currently loaded categories cache */
-    var loadedCategories: MutableSet<String> = mutableSetOf(),
-)
+    companion object {
+        const val ALL_SONGS = 5
+    }
+}
 
 /** Search type filter enum, matching Limusic's SearchType. */
-enum class SearchType {
-    ALL,
-    SONGS,
-    VIDEOS,
-    ALBUMS,
-    ARTISTS,
-    PLAYLISTS,
-    PODCASTS,
+enum class SearchType(val label: String) {
+    ALL("All"),
+    SONGS("Songs"),
+    VIDEOS("Videos"),
+    ALBUMS("Albums"),
+    ARTISTS("Artists"),
+    PLAYLISTS("Playlists"),
+    PODCASTS("Podcasts");
+
+    /** Grid column count matching Limusic's SearchType.gridColumns(wide). */
+    fun gridColumns(wide: Boolean): Int =
+        when (this) {
+            ALBUMS, PLAYLISTS, PODCASTS -> if (wide) 4 else 2
+            ARTISTS -> if (wide) 5 else 3
+            else -> 1
+        }
 }

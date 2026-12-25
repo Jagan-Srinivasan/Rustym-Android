@@ -6,8 +6,8 @@ import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.flowOn
 
 /**
- * SearchRepository implementation using Rustym's existing Yt/Ytm data layer.
- * Mirrors Limusic's search pattern with parallel all/songs/videos queries.
+ * SearchRepository implementation using Rustym's Ytm InnerTube client.
+ * Mirrors Limusic's one-page-per-search strategy on Dispatchers.IO.
  */
 internal class SearchRepositoryImpl : SearchRepository {
 
@@ -15,54 +15,42 @@ internal class SearchRepositoryImpl : SearchRepository {
         const val ALBUM_FILTER_PARAMS = "EgWKAQIYAWoKEAkQChAFEAMQBA=="
         const val ARTIST_FILTER_PARAMS = "EgWKAQIgAWoKEAkQChAFEAMQBA=="
         const val COMMUNITY_PLAYLIST_FILTER_PARAMS = "EgeKAQQoAEABagoQAxAEEAoQCRAF"
-        const val PODCAST_FILTER_PARAMS = "EgWKAQJQAWoIEBAQERADEBU%3D%3D"
+        const val PODCAST_FILTER_PARAMS = "EgWKAQJQAWoIEBAQERADEBU="
     }
 
-    override fun searchAll(query: String): Flow<SearchAll> = flow {
-        emit(runCatching { Ytm.searchAll(query) }.getOrDefault(SearchAll()))
+    override fun searchAll(query: String): Flow<Result<SearchAll>> = flow {
+        emit(runCatching { Ytm.searchAll(query) })
     }.flowOn(Dispatchers.IO)
 
-    override fun searchSongs(query: String): Flow<List<Track>> = flow {
-        emit(runCatching { Ytm.searchSongs(query) }.getOrDefault(emptyList<Track>()))
+    override fun searchSongs(query: String): Flow<Result<List<Track>>> = flow {
+        emit(runCatching { Ytm.searchSongs(query) })
     }.flowOn(Dispatchers.IO)
 
-    override fun searchVideos(query: String): Flow<List<Track>> = flow {
-        emit(runCatching { Ytm.searchVideos(query) }.getOrDefault(emptyList<Track>()))
+    override fun searchVideos(query: String): Flow<Result<List<Track>>> = flow {
+        emit(runCatching { Ytm.searchVideos(query) })
     }.flowOn(Dispatchers.IO)
 
-    override fun searchAlbums(query: String): Flow<List<SearchCard>> = flow {
-        emit(runCatching { Ytm.searchCards(query, ALBUM_FILTER_PARAMS, "Album") }.getOrDefault(emptyList<SearchCard>()))
+    override fun searchAlbums(query: String): Flow<Result<List<SearchCard>>> = flow {
+        emit(runCatching { Ytm.searchCards(query, ALBUM_FILTER_PARAMS, "Album") })
     }.flowOn(Dispatchers.IO)
 
-    override fun searchArtists(query: String): Flow<List<SearchCard>> = flow {
-        emit(runCatching { Ytm.searchCards(query, ARTIST_FILTER_PARAMS, "Artist") }.getOrDefault(emptyList<SearchCard>()))
+    override fun searchArtists(query: String): Flow<Result<List<SearchCard>>> = flow {
+        emit(runCatching { Ytm.searchCards(query, ARTIST_FILTER_PARAMS, "Artist") })
     }.flowOn(Dispatchers.IO)
 
-    override fun searchPlaylists(query: String): Flow<List<SearchCard>> = flow {
-        emit(runCatching { Ytm.searchCards(query, COMMUNITY_PLAYLIST_FILTER_PARAMS, "Playlist") }.getOrDefault(emptyList<SearchCard>()))
+    override fun searchPlaylists(query: String): Flow<Result<List<SearchCard>>> = flow {
+        emit(runCatching { Ytm.searchCards(query, COMMUNITY_PLAYLIST_FILTER_PARAMS, "Playlist") })
     }.flowOn(Dispatchers.IO)
 
-    override fun searchPodcasts(query: String): Flow<List<SearchCard>> = flow {
-        emit(runCatching { Ytm.searchCards(query, PODCAST_FILTER_PARAMS, "Podcast") }.getOrDefault(emptyList<SearchCard>()))
+    override fun searchPodcasts(query: String): Flow<Result<List<SearchCard>>> = flow {
+        emit(runCatching { Ytm.searchCards(query, PODCAST_FILTER_PARAMS, "Podcast") })
     }.flowOn(Dispatchers.IO)
 
-    override fun searchSuggestions(query: String): Flow<SearchSuggestions> = flow {
-        emit(runCatching { Ytm.searchSuggestionsRich(query) }.getOrDefault(SearchSuggestions()))
+    override fun searchSuggestions(query: String): Flow<Result<SearchSuggestions>> = flow {
+        emit(runCatching { Ytm.searchSuggestionsRich(query) })
     }.flowOn(Dispatchers.IO)
 
-    override fun moodCategories(): Flow<List<SearchCard>> = flow {
-        emit(runCatching { Ytm.moodCategories() }.getOrDefault(emptyList<SearchCard>()))
+    override fun moodCategories(): Flow<Result<List<SearchCard>>> = flow {
+        emit(runCatching { Ytm.moodCategories() })
     }.flowOn(Dispatchers.IO)
-
-    override fun insertSearchHistory(query: String) {
-        // Rustym keeps search history in SharedPreferences in the UI layer.
-    }
-
-    override fun getSearchHistory(): Flow<List<String>> = flow {
-        emit(emptyList<String>())
-    }.flowOn(Dispatchers.Main)
-
-    override fun clearSearchHistory() {
-        // No-op; UI layer clears SharedPreferences.
-    }
 }

@@ -1,47 +1,36 @@
 package com.rustym.mobile.data
 
 import kotlinx.coroutines.flow.Flow
-import kotlinx.coroutines.flow.MutableStateFlow
-import kotlinx.coroutines.flow.StateFlow
 
 /**
  * Repository for YouTube Music search operations.
- * Mirrors Limusic's SearchRepository pattern with parallel search types.
+ * Mirrors Limusic's SearchRepository pattern with single-page filtered & unfiltered searches.
  */
 interface SearchRepository {
-    /** Search all types: top result + songs + videos + albums + artists + playlists */
-    fun searchAll(query: String): Flow<SearchAll>
+    /** Search all types: top result + top songs + albums + artists + playlists (+ fallback rows) */
+    fun searchAll(query: String): Flow<Result<SearchAll>>
 
     /** Search songs only (YouTube Music Songs tab filter) */
-    fun searchSongs(query: String): Flow<List<Track>>
+    fun searchSongs(query: String): Flow<Result<List<Track>>>
 
     /** Search videos only (YouTube Music Videos tab filter) */
-    fun searchVideos(query: String): Flow<List<Track>>
+    fun searchVideos(query: String): Flow<Result<List<Track>>>
 
     /** Search albums */
-    fun searchAlbums(query: String): Flow<List<SearchCard>>
+    fun searchAlbums(query: String): Flow<Result<List<SearchCard>>>
 
     /** Search artists */
-    fun searchArtists(query: String): Flow<List<SearchCard>>
+    fun searchArtists(query: String): Flow<Result<List<SearchCard>>>
 
     /** Search playlists */
-    fun searchPlaylists(query: String): Flow<List<SearchCard>>
+    fun searchPlaylists(query: String): Flow<Result<List<SearchCard>>>
 
     /** Search podcasts */
-    fun searchPodcasts(query: String): Flow<List<SearchCard>>
+    fun searchPodcasts(query: String): Flow<Result<List<SearchCard>>>
 
     /** Get live search suggestions (queries + recommended items) */
-    fun searchSuggestions(query: String): Flow<SearchSuggestions>
+    fun searchSuggestions(query: String): Flow<Result<SearchSuggestions>>
 
     /** Get mood/genre categories */
-    fun moodCategories(): Flow<List<SearchCard>>
-
-    /** Insert search history */
-    fun insertSearchHistory(query: String)
-
-    /** Get search history */
-    fun getSearchHistory(): Flow<List<String>>
-
-    /** Clear search history */
-    fun clearSearchHistory()
+    fun moodCategories(): Flow<Result<List<SearchCard>>>
 }

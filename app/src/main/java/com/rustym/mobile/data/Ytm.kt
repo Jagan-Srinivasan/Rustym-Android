@@ -300,7 +300,7 @@ object Ytm {
     private const val ALBUM_FILTER_PARAMS = "EgWKAQIYAWoKEAkQChAFEAMQBA=="
     private const val ARTIST_FILTER_PARAMS = "EgWKAQIgAWoKEAkQChAFEAMQBA=="
     private const val COMMUNITY_PLAYLIST_FILTER_PARAMS = "EgeKAQQoAEABagoQAxAEEAoQCRAF"
-    private const val PODCAST_FILTER_PARAMS = "EgWKAQJQAWoIEBAQERADEBU%3D%3D"
+    private const val PODCAST_FILTER_PARAMS = "EgWKAQJQAWoIEBAQERADEBU="
 
     /** Songs-only search through InnerTube (same filter and order as YouTube Music's Songs tab). */
     @Throws(IOException::class)
@@ -329,24 +329,10 @@ object Ytm {
         val resp = call("search", JSONObject().put("query", q).put("params", VIDEO_FILTER_PARAMS))
         val out = ArrayList<Track>()
         val seen = HashSet<String>()
-        fun addTracks(rows: List<Track>) {
-            for (t in rows) {
-                if (t.id.isBlank() || !seen.add(t.id)) continue
-                out += t
-                if (out.size >= limit) return
-            }
-        }
-        addTracks(tracksIn(resp))
-        // Fetch another page only when YouTube Music did not fill the requested limit.
-        var cur = resp
-        for (page in 0 until 2) {
+        for (t in tracksIn(resp)) {
+            if (t.id.isBlank() || !seen.add(t.id)) continue
+            out += t
             if (out.size >= limit) break
-            val tok = nextToken(cur) ?: break
-            val more = runCatching { call("search", JSONObject().put("continuation", tok)) }.getOrNull() ?: break
-            val fresh = tracksIn(more)
-            if (fresh.isEmpty()) break
-            addTracks(fresh)
-            cur = more
         }
         return out
     }
@@ -465,7 +451,12 @@ object Ytm {
             if (title.isNotEmpty() && id != null && kind.isNotEmpty()) {
                 top = SearchCard(kind, id, title, sub, thumb)
             }
-            topSongs = tracksIn(card).distinctBy { it.id }.take(3)
+            topSongs = tracksIn(card)
+                .distinctBy { it.id }
+                .map { song ->
+                    if (song.artist.isBlank() && top?.kind == "Artist") song.copy(artist = top.title) else song
+                }
+                .take(3)
         }
 
         val songs = ArrayList<Track>()
@@ -522,19 +513,11 @@ object Ytm {
         val resp = call("search", JSONObject().put("query", q).put("params", params))
         val out = ArrayList<SearchCard>()
         val seen = HashSet<String>()
-        fun add(n: Any?) {
-            for (any in findAll(n, "musicResponsiveListItemRenderer")) {
-                val r = any as? JSONObject ?: continue
-                val c = cardFromRow(r, forceKind = kind) ?: continue
-                if (seen.add(c.id)) out += c
-                if (out.size >= limit) return
-            }
-        }
-        add(resp)
-        if (out.size < limit) {
-            val tok = nextToken(resp) ?: return out
-            val more = runCatching { call("search", JSONObject().put("continuation", tok)) }.getOrNull() ?: return out
-            add(more)
+        for (any in findAll(resp, "musicResponsiveListItemRenderer")) {
+            val r = any as? JSONObject ?: continue
+            val c = cardFromRow(r, forceKind = kind) ?: continue
+            if (seen.add(c.id)) out += c
+            if (out.size >= limit) break
         }
         return out
     }

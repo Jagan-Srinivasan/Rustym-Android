@@ -476,9 +476,17 @@ private val BrowseIcons = listOf(
     Icons.Filled.FavoriteBorder, Icons.Filled.History, Icons.Filled.Search,
 )
 
-private enum class SearchTab(val label: String) {
-    All("All"), Songs("Songs"), Videos("Videos"), Albums("Albums"), Artists("Artists"), Playlists("Playlists"), Podcasts("Podcasts"),
-}
+data class SearchTab(val label: String)
+
+private val SearchTabAll = SearchTab("All")
+private val SearchTabSongs = SearchTab("Songs")
+private val SearchTabVideos = SearchTab("Videos")
+private val SearchTabAlbums = SearchTab("Albums")
+private val SearchTabArtists = SearchTab("Artists")
+private val SearchTabPlaylists = SearchTab("Playlists")
+private val SearchTabPodcasts = SearchTab("Podcasts")
+
+private val allSearchTabs = listOf(SearchTabAll, SearchTabSongs, SearchTabVideos, SearchTabAlbums, SearchTabArtists, SearchTabPlaylists, SearchTabPodcasts)
 
 /** Compact section header with the same accent dot as SectionTitle, plus an optional action. */
 @Composable
@@ -811,7 +819,7 @@ fun SearchScreen(vm: PlayerVM) {
     var submittedQuery by rememberSaveable { mutableStateOf("") }
     var allResult by remember { mutableStateOf<SearchAll?>(null) }
     var cardResults by remember { mutableStateOf<List<SearchCard>>(emptyList()) }
-    var searchType by rememberSaveable { mutableStateOf(SearchTab.All) }
+    var searchType by rememberSaveable { mutableStateOf(SearchTabAll) }
     val loadedCategories = remember { mutableStateMapOf<String, Boolean>() }
     var categoryJob by remember { mutableStateOf<Job?>(null) }
     var categoryLoading by remember { mutableStateOf(false) }
@@ -914,7 +922,7 @@ fun SearchScreen(vm: PlayerVM) {
     }
 
     fun loadCategory(tab: SearchTab, q: String) {
-        if (tab == SearchTab.All || tab == SearchTab.Songs || tab == SearchTab.Videos) {
+        if (tab == SearchTabAll || tab == SearchTabSongs || tab == SearchTabVideos) {
             categoryLoading = false
             return
         }
@@ -953,7 +961,7 @@ fun SearchScreen(vm: PlayerVM) {
         allResult = null
         cardResults = emptyList()
         categoryLoading = false
-        searchType = SearchTab.All
+        searchType = SearchTabAll
         selectedIds.clear()
         saveRecent(q)
         // Cancel the older request, so a slow search cannot overwrite a newer one.
@@ -983,8 +991,8 @@ fun SearchScreen(vm: PlayerVM) {
             r.onSuccess {
                 allResult = it
                 vm.prefetchTracks((it.topSongs + it.songs.take(2)).distinctBy { t -> t.id })
-                when (searchType) {
-                    SearchTab.Albums, SearchTab.Artists, SearchTab.Playlists, SearchTab.Podcasts ->
+                when {
+                    searchType == SearchTabAlbums || searchType == SearchTabArtists || searchType == SearchTabPlaylists || searchType == SearchTabPodcasts ->
                         if ("$q|${searchType.label}" !in loadedCategories) loadCategory(searchType, q)
                 }
             }.onFailure { error = "Search failed: ${it.message ?: "network error"}" }
@@ -995,7 +1003,7 @@ fun SearchScreen(vm: PlayerVM) {
         searchType = tab
         val q = query.trim()
         if (q.isEmpty()) return
-        if (tab == SearchTab.All || tab == SearchTab.Songs || tab == SearchTab.Videos) {
+        if (tab == SearchTabAll || tab == SearchTabSongs || tab == SearchTabVideos) {
             categoryLoading = false
             selectedIds.clear()
             return
@@ -1049,7 +1057,7 @@ fun SearchScreen(vm: PlayerVM) {
     LaunchedEffect(query, searchType, allResult, loading, categoryLoading) {
         val q = query.trim()
         if (q.isBlank() || allResult == null) return@LaunchedEffect
-        if (searchType == SearchTab.All || searchType == SearchTab.Songs || searchType == SearchTab.Videos) return@LaunchedEffect
+        if (searchType == SearchTabAll || searchType == SearchTabSongs || searchType == SearchTabVideos) return@LaunchedEffect
         if (loading || categoryLoading) return@LaunchedEffect
         if (loadedCategories["$q|${searchType.label}"] == true) return@LaunchedEffect
         loadCategory(searchType, q)
@@ -1161,16 +1169,16 @@ fun SearchScreen(vm: PlayerVM) {
                             Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(horizontal = horizontal, vertical = 2.dp),
                             horizontalArrangement = Arrangement.spacedBy(6.dp),
                         ) {
-                            val tabs = listOf(SearchTab.All, SearchTab.Songs, SearchTab.Videos, SearchTab.Albums, SearchTab.Artists, SearchTab.Playlists, SearchTab.Podcasts)
+                            val tabs = listOf(SearchTabAll, SearchTabSongs, SearchTabVideos, SearchTabAlbums, SearchTabArtists, SearchTabPlaylists, SearchTabPodcasts)
                             tabs.forEach { tab ->
-                                val label = when (tab) {
-                                    SearchTab.All -> "All"
-                                    SearchTab.Songs -> "Songs"
-                                    SearchTab.Videos -> "Videos"
-                                    SearchTab.Albums -> "Albums"
-                                    SearchTab.Artists -> "Artists"
-                                    SearchTab.Playlists -> "Playlists"
-                                    SearchTab.Podcasts -> "Podcasts"
+                                val label = when {
+                                    tab == SearchTabAll -> "All"
+                                    tab == SearchTabSongs -> "Songs"
+                                    tab == SearchTabVideos -> "Videos"
+                                    tab == SearchTabAlbums -> "Albums"
+                                    tab == SearchTabArtists -> "Artists"
+                                    tab == SearchTabPlaylists -> "Playlists"
+                                    tab == SearchTabPodcasts -> "Podcasts"
                                 }
                                 SearchTabChip(label, tab, tab == searchType) { selectTab(tab) }
                             }
@@ -1190,7 +1198,7 @@ fun SearchScreen(vm: PlayerVM) {
                                     TextButton(onClick = { error = null; doSearch(query.trim()) }) { Text("Retry", color = Accent) }
                                 }
                             }
-                            searchType == SearchTab.All -> {
+                            searchType == SearchTabAll -> {
                                 val nothing = bundle.songs.isEmpty() && bundle.top == null && bundle.albums.isEmpty() &&
                                     bundle.artists.isEmpty() && bundle.playlists.isEmpty() && bundle.videos.isEmpty()
                                 if (nothing) {
@@ -1210,7 +1218,7 @@ fun SearchScreen(vm: PlayerVM) {
                                         item {
                                             SearchSectionHeader("Songs", Modifier.padding(horizontal = horizontal)) {
                                                 TextButton(
-                                                    onClick = { selectTab(SearchTab.Songs) },
+                                                    onClick = { selectTab(SearchTabSongs) },
                                                     contentPadding = PaddingValues(horizontal = 8.dp, vertical = 0.dp),
                                                 ) { Text("See all", color = Accent, style = MaterialTheme.typography.labelLarge) }
                                             }
@@ -1220,20 +1228,20 @@ fun SearchScreen(vm: PlayerVM) {
                                         }
                                     }
                                     if (bundle.albums.isNotEmpty()) item {
-                                        SearchShelf("Albums", bundle.albums, ::onCardClick) { selectTab(SearchTab.Albums) }
+                                        SearchShelf("Albums", bundle.albums, ::onCardClick) { selectTab(SearchTabAlbums) }
                                     }
                                     if (bundle.artists.isNotEmpty()) item {
-                                        SearchShelf("Artists", bundle.artists, ::onCardClick) { selectTab(SearchTab.Artists) }
+                                        SearchShelf("Artists", bundle.artists, ::onCardClick) { selectTab(SearchTabArtists) }
                                     }
                                     if (bundle.playlists.isNotEmpty()) item {
-                                        SearchShelf("Playlists", bundle.playlists, ::onCardClick) { selectTab(SearchTab.Playlists) }
+                                        SearchShelf("Playlists", bundle.playlists, ::onCardClick) { selectTab(SearchTabPlaylists) }
                                     }
                                     if (bundle.videos.isNotEmpty()) item {
-                                        SearchShelf("Videos", bundle.videos.map { SearchCard("Video", it.id, it.title, it.artist, it.thumb) }, ::onCardClick) { selectTab(SearchTab.Videos) }
+                                        SearchShelf("Videos", bundle.videos.map { SearchCard("Video", it.id, it.title, it.artist, it.thumb) }, ::onCardClick) { selectTab(SearchTabVideos) }
                                     }
                                 }
                             }
-                            searchType == SearchTab.Songs -> {
+                            searchType == SearchTabSongs -> {
                                 val selectionActive = selectedIds.isNotEmpty()
                                 val selectedTracks = bundle.songs.filter { selectedIds[it.id] == true }
                                 if (bundle.songs.isEmpty()) {
@@ -1262,7 +1270,7 @@ fun SearchScreen(vm: PlayerVM) {
                                     }
                                 }
                             }
-                            searchType == SearchTab.Videos -> {
+                            searchType == SearchTabVideos -> {
                                 val selectionActive = selectedIds.isNotEmpty()
                                 val selectedTracks = bundle.videos.filter { selectedIds[it.id] == true }
                                 if (bundle.videos.isEmpty()) {
@@ -1395,12 +1403,14 @@ fun AccountButton(vm: PlayerVM, onLogin: () -> Unit, onOpenSettings: () -> Unit 
 
 // ---------------------------------------------------------------- Library
 
-private enum class LibTab(val label: String, val icon: ImageVector) {
-    Favourites("Liked songs", Icons.Filled.Favorite),
-    Recent("Recent", Icons.Filled.History),
-    Playlists("Playlists", Icons.Filled.QueueMusic),
-    Stats("Stats", Icons.Filled.BarChart),
-}
+data class LibTab(val label: String, val icon: ImageVector)
+
+private val LibTabFavourites = LibTab("Liked songs", Icons.Filled.Favorite)
+private val LibTabRecent = LibTab("Recent", Icons.Filled.History)
+private val LibTabPlaylists = LibTab("Playlists", Icons.Filled.QueueMusic)
+private val LibTabStats = LibTab("Stats", Icons.Filled.BarChart)
+
+private val allLibTabs = listOf(LibTabFavourites, LibTabRecent, LibTabPlaylists, LibTabStats)
 
 /** A tappable card for one Library section. The selected card is tinted with the accent colour. */
 @Composable
@@ -1434,16 +1444,16 @@ private fun LibTabCard(label: String, icon: ImageVector, sub: String, selected: 
 @Composable
 fun LibraryScreen(vm: PlayerVM) {
     var tabIndex by rememberSaveable { mutableIntStateOf(0) }
-    val entries = listOf(LibTab.Favourites, LibTab.Recent, LibTab.Playlists, LibTab.Stats)
+    val entries = allLibTabs
     val tab = entries[tabIndex.coerceIn(0, entries.size - 1)]
     var pendingDelete by remember { mutableStateOf<String?>(null) }
 
     LaunchedEffect(tab, vm.account) {
-        if (tab == LibTab.Favourites) vm.loadLiked()
-        if (tab == LibTab.Playlists) { vm.loadPlaylists(); vm.loadLocalPlaylists() }
+        if (tab == LibTabFavourites) vm.loadLiked()
+        if (tab == LibTabPlaylists) { vm.loadPlaylists(); vm.loadLocalPlaylists() }
     }
     // leaving the Playlists tab closes an opened playlist
-    LaunchedEffect(tab) { if (tab != LibTab.Playlists) { vm.closePlaylist(); vm.closeLocalPlaylist() } }
+    LaunchedEffect(tab) { if (tab != LibTabPlaylists) { vm.closePlaylist(); vm.closeLocalPlaylist() } }
 
     Column(Modifier.fillMaxSize()) {
         Row(Modifier.fillMaxWidth().padding(start = 16.dp, end = 8.dp, top = 24.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -1454,28 +1464,28 @@ fun LibraryScreen(vm: PlayerVM) {
             horizontalArrangement = Arrangement.spacedBy(10.dp),
         ) {
             val tabs = entries
-            tabs.forEach {
-                val (label, icon, sub) = when (it) {
-                    LibTab.Favourites -> Triple("Liked songs", Icons.Filled.Favorite, "${vm.favorites.size} songs")
-                    LibTab.Recent -> Triple("Recent", Icons.Filled.History, "${vm.recent.size} songs")
-                    LibTab.Playlists -> Triple("Playlists", Icons.Filled.QueueMusic, vm.playlists?.let { l -> "${l.size} playlists" } ?: "YouTube Music")
-                    LibTab.Stats -> Triple("Stats", Icons.Filled.BarChart, "Your listening")
+            tabs.forEach { it ->
+                val (label, icon, sub) = when {
+                    it == LibTabFavourites -> Triple("Liked songs", Icons.Filled.Favorite, "${vm.favorites.size} songs")
+                    it == LibTabRecent -> Triple("Recent", Icons.Filled.History, "${vm.recent.size} songs")
+                    it == LibTabPlaylists -> Triple("Playlists", Icons.Filled.QueueMusic, vm.playlists?.let { l -> "${l.size} playlists" } ?: "YouTube Music")
+                    it == LibTabStats -> Triple("Stats", Icons.Filled.BarChart, "Your listening")
                 }
-                LibTabCard(label, icon, sub, selected = tab == it) { tabIndex = it.ordinal }
+                LibTabCard(label, icon, sub, selected = tab == it) { tabIndex = entries.indexOf(it) }
             }
         }
 
-        when (tab) {
-            LibTab.Favourites -> if (vm.account == null) {
+        when {
+            tab == LibTabFavourites -> if (vm.account == null) {
                 TrackList(vm, vm.favorites, "Songs you like show up here. Sign in from Settings to sync YouTube Music likes.")
             } else {
                 YtState(vm, vm.liked, retry = { vm.loadLiked(force = true) }) { _ ->
                     TrackList(vm, vm.favorites, "Songs you like show up here. Sign in from Settings to sync YouTube Music likes.")
                 }
             }
-            LibTab.Recent -> TrackList(vm, vm.recent, "Songs you play show up here.", clearable = true)
-            LibTab.Stats -> StatsPanel(vm)
-            LibTab.Playlists -> when {
+            tab == LibTabRecent -> TrackList(vm, vm.recent, "Songs you play show up here.", clearable = true)
+            tab == LibTabStats -> StatsPanel(vm)
+            tab == LibTabPlaylists -> when {
                 vm.localOpenedName != null -> {
                     Column(Modifier.fillMaxSize()) {
                         Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(horizontal = 8.dp)) {

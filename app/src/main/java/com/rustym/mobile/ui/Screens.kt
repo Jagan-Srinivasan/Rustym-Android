@@ -146,8 +146,9 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusManager
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
-import androidx.compose.ui.focus.focusObserver
+import androidx.compose.foundation.focus.focusObserver
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextAlign
@@ -1085,7 +1086,7 @@ fun SearchScreen(vm: PlayerVM) {
                 onValueChange = { onQueryChange(it) },
                 modifier = Modifier.fillMaxWidth().padding(horizontal = horizontal, vertical = 10.dp).height(48.dp)
                     .focusRequester(focusRequester)
-                    .focusObserver { isFocused = it.isFocused },
+                    .focusObserver { isFocused = it },
                 placeholder = {
                     AnimatedContent(
                         targetState = SearchPlaceholders[placeholderIndex],
@@ -1096,7 +1097,7 @@ fun SearchScreen(vm: PlayerVM) {
                 },
                 leadingIcon = {
                     if (panelOpen) {
-                        IconButton(onClick = dismissSearch) {
+                        IconButton(onClick = { dismissSearch() }) {
                             Icon(Icons.Filled.ArrowBack, null, Modifier.size(20.dp), tint = Dim)
                         }
                     } else {
@@ -1104,7 +1105,7 @@ fun SearchScreen(vm: PlayerVM) {
                     }
                 },
                 trailingIcon = {
-                    if (query.isNotEmpty()) IconButton(onClick = clearSearch) { Icon(Icons.Filled.Clear, "Clear", Modifier.size(20.dp)) }
+                    if (query.isNotEmpty()) IconButton(onClick = { clearSearch() }) { Icon(Icons.Filled.Clear, "Clear", Modifier.size(20.dp)) }
                 },
                 singleLine = true,
                 keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),

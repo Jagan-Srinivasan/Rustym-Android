@@ -1,8 +1,6 @@
-package com.rustym.mobile.data
+package com.rustymobile.data
 
-import com.rustym.mobile.data.Models.SearchAll
-import com.rustym.mobile.data.Models.SearchCard
-import com.rustym.mobile.data.Track
+import com.rustym.mobile.data.SearchCard
 import kotlinx.Serializable
 
 /**
@@ -58,14 +56,3 @@ enum class SearchType {
     PLAYLISTS,
     PODCASTS,
 }
-
-fun SearchType.toStringRes(): String =
-    when (this) {
-        SearchType.ALL -> "All"
-        SearchType.SONGS -> "Songs"
-        SearchType.VIDEOS -> "Videos"
-        SearchType.ALBUMS -> "Albums"
-        SearchType.ARTISTS -> "Artists"
-        SearchType.PLAYLISTS -> "Playlists"
-        SearchType.PODCASTS -> "Podcasts"
-    }

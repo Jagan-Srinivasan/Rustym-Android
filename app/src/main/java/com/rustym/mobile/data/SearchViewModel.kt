@@ -1,18 +1,11 @@
 package com.rustym.mobile.data
 
-import com.rustym.mobile.data.Models.SearchAll
-import com.rustym.mobile.data.SearchCard
-import com.rustym.mobile.data.SearchSuggestions
-import com.rustym.mobile.data.SearchScreenState
-import com.rustym.mobile.data.SearchType
-import com.rustym.mobile.data.Track
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
-import java.util.concurrent.ConcurrentHashMap
 
 /**
  * SearchViewModel mirroring Limusic's pattern.
@@ -31,7 +24,7 @@ class SearchViewModel(
     val searchScreenUIState: MutableStateFlow<SearchScreenUIState> = _searchScreenUIState
 
     // Search history (simple in-memory + prefs could be added later)
-    private val searchHistory = ConcurrentHashMap<String, Boolean>()
+    private val searchHistory = MutableMap<String, Long>()
     private var historySize = 0
 
     init {
@@ -54,42 +47,42 @@ class SearchViewModel(
         launch(Dispatchers.IO) {
             // 1. Search All (top result + all sections)
             val allResult = runCatching {
-                searchRepository.searchAll(query).firstOrNull()?.data
+                searchRepository.searchAll(query).firstOrNull() ?: SearchAll()
             }.getOrDefault(SearchAll())
 
             // 2. Search Songs
             val songsResult = runCatching {
-                searchRepository.searchSongs(query).firstOrNull()?.data ?: emptyList()
+                searchRepository.searchSongs(query).firstOrNull() ?: emptyList()
             }.getOrEmpty()
 
             // 3. Search Videos
             val videosResult = runCatching {
-                searchRepository.searchVideos(query).firstOrNull()?.data ?: emptyList()
+                searchRepository.searchVideos(query).firstOrNull() ?: emptyList()
             }.getOrEmpty()
 
             // 4. Search Albums
             val albumsResult = runCatching {
-                searchRepository.searchAlbums(query).firstOrNull()?.data ?: emptyList()
+                searchRepository.searchAlbums(query).firstOrNull() ?: emptyList()
             }.getOrEmpty()
 
             // 5. Search Artists
             val artistsResult = runCatching {
-                searchRepository.searchArtists(query).firstOrNull()?.data ?: emptyList()
+                searchRepository.searchArtists(query).firstOrNull() ?: emptyList()
             }.getOrEmpty()
 
             // 6. Search Playlists
             val playlistsResult = runCatching {
-                searchRepository.searchPlaylists(query).firstOrNull()?.data ?: emptyList()
+                searchRepository.searchPlaylists(query).firstOrNull() ?: emptyList()
             }.getOrEmpty()
 
             // 7. Search Podcasts
             val podcastsResult = runCatching {
-                searchRepository.searchPodcasts(query).firstOrNull()?.data ?: emptyList()
+                searchRepository.searchPodcasts(query).firstOrNull() ?: emptyList()
             }.getOrEmpty()
 
             // 8. Search suggestions
             val suggestionsResult = runCatching {
-                searchRepository.searchSuggestions(query).firstOrNull()?.data ?: SearchSuggestions()
+                searchRepository.searchSuggestions(query).firstOrNull() ?: SearchSuggestions()
             }.getOrDefault(SearchSuggestions())
 
             // 9. Mood categories
@@ -144,7 +137,7 @@ class SearchViewModel(
 
     /** Insert query into search history */
     fun insertSearchHistory(query: String) {
-        searchHistory.put(query, System.currentTimeMillis())
+        searchHistory[query] = System.currentTimeMillis()
         if (searchHistory.size > 20) {
             // Remove oldest
             val oldest = searchHistory.entries.minBy { it.value }?.key

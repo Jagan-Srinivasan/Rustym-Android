@@ -1,7 +1,5 @@
 package com.rustym.mobile.data
 
-import com.rustym.mobile.data.Models.SearchCard
-import com.rustym.mobile.data.Models.SearchAll
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -47,9 +45,3 @@ interface SearchRepository {
     /** Clear search history */
     fun clearSearchHistory()
 }
-
-/** Search suggestions from YouTube Music. */
-data class SearchSuggestions(
-    val queries: List<String> = emptyList(),
-    val items: List<SearchCard> = emptyList()
-)

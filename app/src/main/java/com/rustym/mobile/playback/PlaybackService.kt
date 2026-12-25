@@ -142,7 +142,6 @@ class PlaybackService : MediaSessionService() {
     private const val ACTION_TOGGLE_LIKE = "com.rustym.mobile.action.TOGGLE_LIKE"
     private const val ACTION_ROUTE_TO_DEVICE = "com.rustym.mobile.action.ROUTE_TO_DEVICE"
     private const val ACTION_SLEEP_TIMER = "com.rustym.mobile.action.SLEEP_TIMER"
-    private const val ACTION_TOGGLE_SHUFFLE = "com.rustym.mobile.action.TOGGLE_SHUFFLE"
     private const val ACTION_CYCLE_REPEAT = "com.rustym.mobile.action.CYCLE_REPEAT"
     private const val MAX_ERROR_RETRIES = 4
 }
@@ -180,32 +179,28 @@ class PlaybackService : MediaSessionService() {
         val liked = currentId != null && library.favorites().any { it.id == currentId }
         val shuffleOn = player?.shuffleModeEnabled == true
         val repeatMode = player?.repeatMode ?: Player.REPEAT_MODE_OFF
-        val repeatIcon = when (repeatMode) {
-            Player.REPEAT_MODE_ONE -> R.drawable.ic_repeat_one
+        val cycleIcon = when {
+            shuffleOn -> R.drawable.ic_shuffle
+            repeatMode == Player.REPEAT_MODE_ONE -> R.drawable.ic_repeat_one
             else -> R.drawable.ic_repeat
         }
-        val repeatName = when (repeatMode) {
-            Player.REPEAT_MODE_ONE -> "Repeat one"
-            Player.REPEAT_MODE_ALL -> "Repeat all"
+        val cycleName = when {
+            shuffleOn -> "Shuffle"
+            repeatMode == Player.REPEAT_MODE_ONE -> "Repeat one"
+            repeatMode == Player.REPEAT_MODE_ALL -> "Repeat all"
             else -> "Repeat off"
         }
         // System media controls show the first two custom buttons next to play/pause.
-        // Keep shuffle and repeat first so Repeat is not dropped on the 5-button layout.
         return listOf(
-            CommandButton.Builder(CommandButton.ICON_UNDEFINED)
-                .setIconResId(R.drawable.ic_shuffle)
-                .setDisplayName(if (shuffleOn) "Shuffle on" else "Shuffle off")
-                .setSessionCommand(SessionCommand(ACTION_TOGGLE_SHUFFLE, Bundle.EMPTY))
-                .build(),
-            CommandButton.Builder(CommandButton.ICON_UNDEFINED)
-                .setIconResId(repeatIcon)
-                .setDisplayName(repeatName)
-                .setSessionCommand(SessionCommand(ACTION_CYCLE_REPEAT, Bundle.EMPTY))
-                .build(),
             CommandButton.Builder(CommandButton.ICON_UNDEFINED)
                 .setIconResId(if (liked) R.drawable.ic_like_filled else R.drawable.ic_like_outline)
                 .setDisplayName(if (liked) "Unlike" else "Like")
                 .setSessionCommand(SessionCommand(ACTION_TOGGLE_LIKE, Bundle.EMPTY))
+                .build(),
+            CommandButton.Builder(CommandButton.ICON_UNDEFINED)
+                .setIconResId(cycleIcon)
+                .setDisplayName(cycleName)
+                .setSessionCommand(SessionCommand(ACTION_CYCLE_REPEAT, Bundle.EMPTY))
                 .build(),
         )
     }
@@ -364,7 +359,6 @@ class PlaybackService : MediaSessionService() {
                 val commands = MediaSession.ConnectionResult.DEFAULT_SESSION_COMMANDS
                     .buildUpon().add(likeCommand)
                     .add(SessionCommand(ACTION_ROUTE_TO_DEVICE, Bundle.EMPTY))
-                    .add(SessionCommand(ACTION_TOGGLE_SHUFFLE, Bundle.EMPTY))
                     .add(SessionCommand(ACTION_CYCLE_REPEAT, Bundle.EMPTY))
                     .add(SessionCommand(ACTION_SLEEP_TIMER, Bundle.EMPTY)).build()
                 val playerCommands = MediaSession.ConnectionResult.DEFAULT_PLAYER_COMMANDS
@@ -418,18 +412,20 @@ class PlaybackService : MediaSessionService() {
                     }
                     return Futures.immediateFuture(SessionResult(SessionResult.RESULT_SUCCESS))
                 }
-                if (customCommand.customAction == ACTION_TOGGLE_SHUFFLE) {
-                    val p = session.player
-                    p.shuffleModeEnabled = !p.shuffleModeEnabled
-                    refreshControls()
-                    return Futures.immediateFuture(SessionResult(SessionResult.RESULT_SUCCESS))
-                }
                 if (customCommand.customAction == ACTION_CYCLE_REPEAT) {
                     val p = session.player
-                    p.repeatMode = when (p.repeatMode) {
-                        Player.REPEAT_MODE_OFF -> Player.REPEAT_MODE_ALL
-                        Player.REPEAT_MODE_ALL -> Player.REPEAT_MODE_ONE
-                        else -> Player.REPEAT_MODE_OFF
+                    if (p.shuffleModeEnabled) {
+                        p.shuffleModeEnabled = false
+                        p.repeatMode = Player.REPEAT_MODE_OFF
+                    } else {
+                        when (p.repeatMode) {
+                            Player.REPEAT_MODE_OFF -> p.repeatMode = Player.REPEAT_MODE_ALL
+                            Player.REPEAT_MODE_ALL -> p.repeatMode = Player.REPEAT_MODE_ONE
+                            else -> {
+                                p.repeatMode = Player.REPEAT_MODE_OFF
+                                p.shuffleModeEnabled = true
+                            }
+                        }
                     }
                     refreshControls()
                     return Futures.immediateFuture(SessionResult(SessionResult.RESULT_SUCCESS))

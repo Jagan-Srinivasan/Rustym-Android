@@ -641,6 +641,7 @@ private fun SearchSongRow(
     onClick: () -> Unit,
     onFav: () -> Unit,
     onQueue: (() -> Unit)? = null,
+    onPlayNext: (() -> Unit)? = null,
     selected: Boolean = false,
     onLongClick: (() -> Unit)? = null,
 ) {
@@ -687,6 +688,11 @@ private fun SearchSongRow(
         }
         if (t.durationSec > 0) {
             Text(fmtTime(t.durationSec * 1000), color = Dim, style = MaterialTheme.typography.bodySmall)
+        }
+        if (onPlayNext != null) {
+            IconButton(onClick = onPlayNext, modifier = Modifier.size(32.dp)) {
+                Icon(Icons.Filled.SkipNext, "Play next", Modifier.size(18.dp), tint = Dim)
+            }
         }
         if (onQueue != null) {
             IconButton(onClick = onQueue, modifier = Modifier.size(32.dp)) {
@@ -1324,6 +1330,7 @@ fun SearchScreen(vm: PlayerVM) {
                                                 onClick = { vm.play(bundle.songs, i) },
                                                 onFav = { vm.toggleFavorite(t) },
                                                 onQueue = { vm.addToQueue(t) },
+                                                onPlayNext = { vm.playNext(t) },
                                             )
                                         }
                                     }
@@ -1364,6 +1371,7 @@ fun SearchScreen(vm: PlayerVM) {
                                             onClick = { if (selectionActive) toggleSelected(t) else vm.play(bundle.songs, i) },
                                             onFav = { vm.toggleFavorite(t) },
                                             onQueue = { vm.addToQueue(t) },
+                                            onPlayNext = { vm.playNext(t) },
                                             selected = selected,
                                             onLongClick = { toggleSelected(t) },
                                         )
@@ -1393,6 +1401,7 @@ fun SearchScreen(vm: PlayerVM) {
                                             onClick = { if (selectionActive) toggleSelected(t) else vm.play(bundle.videos, i) },
                                             onFav = { vm.toggleFavorite(t) },
                                             onQueue = { vm.addToQueue(t) },
+                                            onPlayNext = { vm.playNext(t) },
                                             selected = selected,
                                             onLongClick = { toggleSelected(t) },
                                         )

@@ -41,6 +41,7 @@ object AutoUpdater {
     private const val KEY_LAST_CHECK = "last_update_check_ms"
     private const val KEY_BUSY = "update_in_progress"
     private const val KEY_SESSION = "update_session_id"
+    private const val KEY_FROM_VERSION = "update_from_version"
     private const val ACTION_INSTALL_STATUS = "com.rustym.mobile.action.INSTALL_STATUS"
     private const val APK_NAME = "rustym-update.apk"
     private const val CHANNEL_ID = "rustym_update"
@@ -92,6 +93,11 @@ object AutoUpdater {
         enabled = prefs.getBoolean(KEY, false)
         // The process was killed while an update was running (phone restart, low memory).
         if (prefs.getBoolean(KEY_BUSY, false)) {
+            val fromVersion = prefs.getString(KEY_FROM_VERSION, null)
+            val pkg = runCatching { appContext.packageManager.getPackageInfo(appContext.packageName, 0) }.getOrNull()
+            val currentVersion = pkg?.versionName.orEmpty()
+            val currentVc = pkg?.longVersionCode?.toInt() ?: -1
+            val seenVc = prefs.getInt("whatsnew_seen_vc", -1)
             val leftover = prefs.getInt(KEY_SESSION, -1)
             if (leftover >= 0) {
                 runCatching {
@@ -100,10 +106,21 @@ object AutoUpdater {
                 }
             }
             runCatching { File(appContext.cacheDir, APK_NAME).delete() }
-            prefs.edit().putBoolean(KEY_BUSY, false).remove(KEY_SESSION).apply()
+            prefs.edit().putBoolean(KEY_BUSY, false).remove(KEY_SESSION).remove(KEY_FROM_VERSION).apply()
             busy = false
-            status = "The last update was interrupted. Open \"Check for updates\" to try again."
-            showDialog = true
+            // If the app version changed since the update started, the install completed and the
+            // process was replaced before the flag could be cleared - not an interruption.
+            // The versionCode fallback covers updates started by older app versions that didn't
+            // record KEY_FROM_VERSION.
+            val versionChanged = !fromVersion.isNullOrBlank() && currentVersion.isNotBlank() && fromVersion != currentVersion
+            val updatedSinceLastSeen = currentVc > 0 && seenVc >= 0 && currentVc > seenVc
+            if (versionChanged || updatedSinceLastSeen) {
+                status = null
+                showDialog = false
+            } else {
+                status = "The last update was interrupted. Open \"Check for updates\" to try again."
+                showDialog = true
+            }
         }
     }
 
@@ -144,9 +161,15 @@ object AutoUpdater {
         if (busy) return "An update is already in progress…"
         val appContext = context.applicationContext
         val prefs = appContext.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+        val fromVersion = runCatching {
+            appContext.packageManager.getPackageInfo(appContext.packageName, 0).versionName.orEmpty()
+        }.getOrNull().orEmpty()
         busy = true
         showDialog = true
-        prefs.edit().putBoolean(KEY_BUSY, true).apply()
+        prefs.edit()
+            .putBoolean(KEY_BUSY, true)
+            .putString(KEY_FROM_VERSION, fromVersion)
+            .apply()
         // Delete an APK left over from an earlier run (for example after a failed install).
         runCatching { File(appContext.cacheDir, APK_NAME).delete() }
 
@@ -196,7 +219,7 @@ object AutoUpdater {
             }
         } finally {
             runCatching { File(appContext.cacheDir, APK_NAME).delete() }
-            prefs.edit().putBoolean(KEY_BUSY, false).remove(KEY_SESSION).apply()
+            prefs.edit().putBoolean(KEY_BUSY, false).remove(KEY_SESSION).remove(KEY_FROM_VERSION).apply()
             busy = false
             // Final state of the status-bar notification: no longer ongoing, tap opens the box.
             notifyUpdate(appContext, status ?: "Update finished.", progress = null, ongoing = false)
@@ -421,7 +444,7 @@ object AutoUpdater {
                     }
                     PackageInstaller.STATUS_SUCCESS -> {
                         // Clear the in-progress mark first: the update can kill this process now.
-                        prefs.edit().putBoolean(KEY_BUSY, false).remove(KEY_SESSION).apply()
+                        prefs.edit().putBoolean(KEY_BUSY, false).remove(KEY_SESSION).remove(KEY_FROM_VERSION).apply()
                         outcome.complete(InstallResult.Installed)
                     }
                     else -> {

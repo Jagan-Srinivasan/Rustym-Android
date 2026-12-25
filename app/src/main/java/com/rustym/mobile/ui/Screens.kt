@@ -842,7 +842,9 @@ private fun SearchShelf(
 @Composable
 private fun SuggestItemRow(
     card: SearchCard,
+    isFav: Boolean,
     onClick: () -> Unit,
+    onFav: () -> Unit,
     onQueue: ((Track) -> Unit)? = null,
     onPlayNext: ((Track) -> Unit)? = null,
 ) {
@@ -868,6 +870,16 @@ private fun SuggestItemRow(
         if (playable && onQueue != null) {
             IconButton(onClick = { onQueue(track) }, modifier = Modifier.size(32.dp)) {
                 Icon(Icons.Filled.PlaylistAdd, "Add to queue", Modifier.size(18.dp), tint = Dim)
+            }
+        }
+        if (playable) {
+            IconButton(onClick = onFav, modifier = Modifier.size(32.dp)) {
+                Icon(
+                    if (isFav) Icons.Filled.Favorite else Icons.Filled.FavoriteBorder,
+                    if (isFav) "Remove from favourites" else "Add to favourites",
+                    Modifier.size(18.dp),
+                    tint = if (isFav) Accent else Dim,
+                )
             }
         }
         Icon(Icons.Filled.Search, null, Modifier.size(16.dp), tint = Dim)
@@ -1233,7 +1245,9 @@ fun SearchScreen(vm: PlayerVM) {
                             val playable = card.kind == "Song" || card.kind == "Video"
                             SuggestItemRow(
                                 card,
+                                isFav = if (playable) vm.isFavorite(card.asTrack.id) else false,
                                 onClick = { onCardClick(card) },
+                                onFav = { if (playable) vm.toggleFavorite(card.asTrack) },
                                 onQueue = if (playable) { { vm.addToQueue(card.asTrack) } } else null,
                                 onPlayNext = if (playable) { { vm.playNext(card.asTrack) } } else null,
                             )

@@ -45,6 +45,7 @@ import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
@@ -56,6 +57,9 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.rustym.mobile.ui.Accent
 import com.rustym.mobile.ui.Bg
@@ -84,17 +88,27 @@ class MainActivity : ComponentActivity() {
         enableEdgeToEdge()
         setContent { RustymTheme { RustymRoot() } }
         if (savedInstanceState == null) handleIntent(intent)
+        handleUpdateIntent(intent)
     }
 
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         setIntent(intent)
         handleIntent(intent)
+        handleUpdateIntent(intent)
     }
 
     override fun onResume() {
         super.onResume()
-        AutoUpdater.onAppForeground()
+        AutoUpdater.onAppForeground(applicationContext)
+    }
+
+    /** Opens the update progress box when the status-bar notification is tapped. */
+    private fun handleUpdateIntent(i: Intent?) {
+        if (i?.getBooleanExtra(AutoUpdater.EXTRA_SHOW_DIALOG, false) == true) {
+            AutoUpdater.openDialog()
+            i.removeExtra(AutoUpdater.EXTRA_SHOW_DIALOG)
+        }
     }
 
     /** "Open with Rustym" on an audio file from a file manager, browser or chat app. */
@@ -128,6 +142,7 @@ private fun RustymRoot(vm: PlayerVM = viewModel()) {
     // ---- app update: auto-check at startup + "What's new" after an update ----
     var updateRelease by remember { mutableStateOf<Updater.Release?>(null) }
     var whatsNew by remember { mutableStateOf<Pair<String, Updater.Release?>?>(null) }
+    var updateCheckTick by remember { mutableIntStateOf(0) }
     LaunchedEffect(Unit) {
         val info = runCatching { context.packageManager.getPackageInfo(context.packageName, 0) }.getOrNull() ?: return@LaunchedEffect
         val verCode = info.longVersionCode.toInt()
@@ -135,6 +150,7 @@ private fun RustymRoot(vm: PlayerVM = viewModel()) {
         val prefs = context.getSharedPreferences("rustym_settings", android.content.Context.MODE_PRIVATE)
         val seen = prefs.getInt("whatsnew_seen_vc", -1)
         AutoUpdater.init(context)
+        AutoUpdater.recordCheck(context)
         val releases = Updater.releases()
         if (seen < 0) {
             // First run of the update-check feature itself. Distinguish a genuine
@@ -158,6 +174,31 @@ private fun RustymRoot(vm: PlayerVM = viewModel()) {
                     updateRelease = latest
                 }
             }
+        }
+    }
+    // If the app stays open for days, check again when it returns to the screen (once a day).
+    val lifecycleOwner = LocalLifecycleOwner.current
+    DisposableEffect(lifecycleOwner) {
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_RESUME && AutoUpdater.claimDailyCheck(context)) {
+                updateCheckTick++
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+    }
+    LaunchedEffect(updateCheckTick) {
+        if (updateCheckTick == 0) return@LaunchedEffect
+        val verName = runCatching {
+            context.packageManager.getPackageInfo(context.packageName, 0).versionName.orEmpty()
+        }.getOrNull() ?: return@LaunchedEffect
+        val latest = Updater.releases(1).firstOrNull() ?: return@LaunchedEffect
+        if (!Updater.isNewer(latest.tag, verName)) return@LaunchedEffect
+        if (AutoUpdater.enabled) {
+            updateRelease = null
+            if (!AutoUpdater.busy) AutoUpdater.run(context)
+        } else if (updateRelease == null) {
+            updateRelease = latest
         }
     }
 

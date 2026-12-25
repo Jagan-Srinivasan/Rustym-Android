@@ -6,14 +6,14 @@ plugins {
 
 android {
     namespace = "com.rustym.mobile"
-    compileSdk = 35
+    compileSdk = 36
 
     defaultConfig {
         applicationId = "com.rustym.mobile"
         minSdk = 26          // Android 8.0+ : covers practically every phone in use
-        targetSdk = 35
-        versionCode = 112
-        versionName = "1.1.2"
+        targetSdk = 36
+        versionCode = 113
+        versionName = "1.1.3"
         // No native code anywhere, so a single APK runs on every CPU (arm64, armv7, x86, x86_64).
     }
 
@@ -33,7 +33,10 @@ android {
             signingConfig = signingConfigs.getByName("rustym")
         }
         release {
-            isMinifyEnabled = false
+            // R8 shrinks and optimises the APK. Keep rules for NewPipeExtractor live in
+            // proguard-rules.pro because that library loads classes by name.
+            isMinifyEnabled = true
+            proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
             signingConfig = signingConfigs.getByName("rustym")
         }
     }
@@ -92,4 +95,7 @@ dependencies {
     implementation("io.coil-kt:coil-compose:2.7.0")
     implementation("androidx.palette:palette-ktx:1.0.0")
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.9.0")
+
+    // Pure-logic unit tests (run in CI with gradle :app:testDebugUnitTest).
+    testImplementation("junit:junit:4.13.2")
 }

@@ -1,16 +1,27 @@
-# Rustym v1.1.2 🎵
+# Rustym v1.1.3 🎵
 
-**Auto-update now shows its progress in a message dialog.**
+**Safer, smarter updates - plus a smaller install.**
 
 ---
 
-## 📲 Auto-update progress dialog
+## 📲 Auto-update
 
-- **Progress dialog instead of the release prompt:** when auto-update is on and a new release is found, Rustym shows an "Updating Rustym" dialog instead of "Update available".
-- **Live steps:** the dialog shows each step: checking, downloading with percent, installing, or asking you to confirm in Android's update dialog.
-- **Result message:** when the run ends, the dialog shows the result (installed, cancelled, or failed) with an OK button.
-- **Settings switch:** turning on "Auto-update & install" in Settings also opens this progress dialog.
-- **No change when auto-update is off:** the "Update available" prompt is still shown.
+- **Daily check:** Rustym checks for new releases at start, and again when it returns to the screen (at most once a day).
+- **Verified download:** the downloaded APK must match the size and SHA-256 fingerprint of the release file before it installs.
+- **Retries:** a failed download retries up to 3 times and tells you why it failed.
+- **Cleanup:** update APK files are removed after every run (success, cancel or fail).
+- **Status-bar notification:** update progress shows in the notification bar, with percent and a "Show" button that opens the progress box again.
+- **Interrupted updates:** if Android kills Rustym during an update, the next start clears the leftover install session and tells you to try again.
+
+---
+
+## 🔧 Fixes and quality
+
+- **Crash report sharing:** Settings → About now has a "Share crash report" button when a crash report is saved on the phone.
+- **Fewer GitHub requests:** the release list is cached and revalidated with an ETag, so repeat checks use less of the hourly limit.
+- **Smaller APK:** the release build is now shrunk with R8.
+- **Android 16 ready:** built and targeted for API 36.
+- **Unit tests:** version comparison and queue rules now have tests that run in CI on every build.
 
 ---
 
@@ -21,4 +32,4 @@
 
 ---
 
-**Full changelog:** https://github.com/Jagan-Srinivasan/Rustym-Android/compare/v1.1.1...v1.1.2
+**Full changelog:** https://github.com/Jagan-Srinivasan/Rustym-Android/compare/v1.1.2...v1.1.3

@@ -123,8 +123,9 @@ the app does not claim providers it does not actually use.
 ## 📝 Notes
 
 - The APK is signed with the included `app/rustym.keystore` (password `rustym123`) so updates
-  install over older builds. For a public/Play Store release, create your own key and change
-  `signingConfigs` in `app/build.gradle.kts`.
+  install over older builds. For a public/Play Store release, create your own key, keep it out of
+  the repo, and change `signingConfigs` in `app/build.gradle.kts`. Anyone with this key can sign
+  an APK that installs over Rustym, so rotate it before a wider release.
 - YouTube changes often; if search or playback stops working, bump the NewPipeExtractor version in
   `app/build.gradle.kts` (`com.github.teamnewpipe:NewPipeExtractor:v0.27.1`) to the latest release
   and rebuild.

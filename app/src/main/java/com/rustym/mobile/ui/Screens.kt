@@ -2203,6 +2203,29 @@ fun SettingsScreen(vm: PlayerVM, onLogin: () -> Unit) {
                         })
                 Text("How Rustym works: audio streams from YouTube Music; lyrics come from Unison, Better Lyrics, KuGou, LRCLIB, NetEase and Lyrics.ovh. Nothing is uploaded anywhere - the app only reads public content and your own library.", color = Dim, style = MaterialTheme.typography.bodySmall)
                 Text("Google sign-in is used only to fetch your liked songs, playlists and recommendations. Your session is stored encrypted on this device and no personal information leaves the app.", color = Dim, style = MaterialTheme.typography.bodySmall)
+
+                // Crash reports stay on the phone; the user decides whether to share one.
+                var crashReport by remember { mutableStateOf(com.rustym.mobile.CrashReporter.latest(context)) }
+                if (crashReport != null) {
+                    Divider(color = Surface2, thickness = 1.dp)
+                    Text("Crash report", style = MaterialTheme.typography.titleSmall)
+                    Text("The last crash was saved on this device. Share it to help fix the problem.", color = Dim, style = MaterialTheme.typography.bodySmall)
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        TextButton(onClick = {
+                            val report = crashReport ?: return@TextButton
+                            val send = Intent(Intent.ACTION_SEND).apply {
+                                type = "text/plain"
+                                putExtra(Intent.EXTRA_SUBJECT, "Rustym crash report")
+                                putExtra(Intent.EXTRA_TEXT, report)
+                            }
+                            runCatching { context.startActivity(Intent.createChooser(send, "Share crash report")) }
+                        }) { Text("Share crash report", color = Accent) }
+                        TextButton(onClick = {
+                            com.rustym.mobile.CrashReporter.clear(context)
+                            crashReport = null
+                        }) { Text("Clear", color = Dim) }
+                    }
+                }
             }
         }
         // ---- Updates ----

@@ -37,6 +37,19 @@ object CrashReporter {
         return sw.toString()
     }
 
+    /** The last saved crash report, or null when nothing was saved. */
+    fun latest(context: android.content.Context): String? = runCatching {
+        crashFile(context).takeIf { it.isFile }?.readText()
+    }.getOrNull()
+
+    /** Removes the saved crash report after the user shares it. */
+    fun clear(context: android.content.Context) {
+        runCatching { crashFile(context).delete() }
+    }
+
+    private fun crashFile(context: android.content.Context): File =
+        File(File(context.getExternalFilesDir(null) ?: context.filesDir, "crash"), "last-crash.txt")
+
     private fun save(app: Application, text: String) {
         val name = "rustym-crash-${System.currentTimeMillis()}.txt"
         // App-private folder: no public Downloads copy, so no other app can read the stack trace.

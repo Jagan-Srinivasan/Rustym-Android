@@ -12,6 +12,7 @@ import kotlin.concurrent.thread
 class RustymApp : Application() {
     override fun onCreate() {
         super.onCreate()
+        instance = this
         CrashReporter.install(this)
         Auth.init(this)
         ThemeStore.init(this)
@@ -27,5 +28,11 @@ class RustymApp : Application() {
             )
         }
         thread(name = "yt-init") { Yt.init(applicationContext); Yt.warmUp() }
+    }
+
+    companion object {
+        /** Set once at process start; used by helpers that need a Context but have no caller one. */
+        @Volatile var instance: RustymApp? = null
+            private set
     }
 }

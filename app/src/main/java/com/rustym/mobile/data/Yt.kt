@@ -125,12 +125,13 @@ object Yt {
         init()
         val q = query.trim()
         if (q.isEmpty()) return emptyList()
-        // Fast path: InnerTube search (one small JSON reply, no HTML page).
+        // Fast path: InnerTube songs search, ranked by relevance.
         val fast = runCatching { Ytm.searchSongs(q) }.getOrDefault(emptyList())
         if (fast.isNotEmpty()) return fast.distinctBy { it.id }
         val songs = runCatching { newPipeSearchWith(q, YoutubeSearchQueryHandlerFactory.MUSIC_SONGS) }.getOrDefault(emptyList())
-        if (songs.isNotEmpty()) return songs
-        return newPipeSearchWith(q, YoutubeSearchQueryHandlerFactory.VIDEOS).filter { it.durationSec in 30..900 }
+        if (songs.isNotEmpty()) return SearchRank.rank(q, songs)
+        val videos = newPipeSearchWith(q, YoutubeSearchQueryHandlerFactory.VIDEOS).filter { it.durationSec in 30..900 }
+        return SearchRank.rank(q, videos)
     }
 
     /** Search with an explicit NewPipe filter (songs, playlists, etc.). */
@@ -139,7 +140,7 @@ object Yt {
         val q = query.trim()
         if (q.isEmpty()) return emptyList()
         if (filter == YoutubeSearchQueryHandlerFactory.MUSIC_SONGS) {
-            val fast = runCatching { Ytm.searchSongs(q) }.getOrDefault(emptyList())
+            val fast = runCatching { Ytm.searchSongs(q, limit) }.getOrDefault(emptyList())
             if (fast.isNotEmpty()) return fast.distinctBy { it.id }.take(limit)
         }
         return newPipeSearchWith(q, filter).distinctBy { it.id }.take(limit)

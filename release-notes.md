@@ -1,22 +1,18 @@
-# Rustym v1.1.4 🎵
+# Rustym v1.1.5 🎵
 
-**Rustym now remembers your last song - and you can make it stop on exit.**
-
----
-
-## 🎵 Remembers the last played song
-
-- **Restore on open:** when Rustym is closed or the playback service stops, the last queue, song and position are saved.
-- **Paused on open:** reopening Rustym shows the last song in the mini player, paused at the saved position. Press play to continue.
-- **Saved as you listen:** the state is saved on every song change, queue edit, pause and every 15 seconds while playing.
+**Search now ranks results like YouTube Music.**
 
 ---
 
-## ⏹️ New setting: Stop the music and close the app on exit
+## 🔎 Better search results
 
-- **Settings → Playback:** new switch "Stop the music and close the app on exit".
-- **Off (default):** music keeps playing in the background when you close Rustym, like before.
-- **On:** closing Rustym (swipe from recent apps, or leave the app) stops playback, clears the queue and stops the background service. The last song is still remembered for next time.
+- **Songs filter for everyone:** signed-in search now uses the same "Songs" filter as YouTube Music instead of the unfiltered mixed search.
+- **Relevance ranking:** results are scored by how well the title and artist match what you typed. Exact song and artist matches come first.
+- **Cleaner results:** karaoke, reaction, nightcore, sped-up, slowed, loop, ringtone and teaser copies move down the list.
+- **No duplicate uploads:** the same song by the same artist appears once - the best match stays.
+- **Noise removed:** very short clips and long hour-loop videos are hidden from song results.
+- **Accent and punctuation safe:** "beyonce" finds "Beyoncé", and extra symbols do not hurt the match.
+- **More choices:** search fetches a second page of results on vague or new queries.
 
 ---
 
@@ -27,4 +23,4 @@
 
 ---
 
-**Full changelog:** https://github.com/Jagan-Srinivasan/Rustym-Android/compare/v1.1.3...v1.1.4
+**Full changelog:** https://github.com/Jagan-Srinivasan/Rustym-Android/compare/v1.1.4...v1.1.5

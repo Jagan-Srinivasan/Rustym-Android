@@ -255,25 +255,36 @@ object Ytm {
         }
     }
 
-    /** Search YouTube Music (InnerTube) and return playable songs. */
+    /**
+     * Search YouTube Music and return ranked playable songs. It uses the same Songs-tab
+     * filter as YouTube Music itself and ranks the rows by how well they match the words
+     * typed, so the wanted song is first and karaoke / loop copies go down the list.
+     */
     @Throws(IOException::class)
-    fun search(query: String): List<Track> {
-        val q = query.trim()
-        if (q.isEmpty()) return emptyList()
-        val resp = call("search", JSONObject().put("query", q))
-        return tracksIn(resp).distinctBy { it.id }
-    }
+    fun search(query: String): List<Track> = searchSongs(query)
 
     private const val SONG_FILTER_PARAMS = "EgWKAQIIAWoKEAkQBRAKEAMQBA=="
     private const val PLAYLIST_FILTER_PARAMS = "EgeKAQQoADgBagwQDhAKEAMQBRAJEAQ="
 
     /** Songs-only search through InnerTube (same filter YouTube Music's Songs tab uses). */
     @Throws(IOException::class)
-    fun searchSongs(query: String): List<Track> {
+    fun searchSongs(query: String, limit: Int = 40): List<Track> {
         val q = query.trim()
         if (q.isEmpty()) return emptyList()
         val resp = call("search", JSONObject().put("query", q).put("params", SONG_FILTER_PARAMS))
-        return tracksIn(resp).distinctBy { it.id }
+        var ranked = SearchRank.rank(q, tracksIn(resp)).take(limit)
+        // One more page gives more choices on vague or new queries.
+        var cur = resp
+        for (page in 0 until 2) {
+            if (ranked.size >= limit) break
+            val tok = nextToken(cur) ?: break
+            val more = runCatching { call("search", JSONObject().put("continuation", tok)) }.getOrNull() ?: break
+            val fresh = tracksIn(more)
+            if (fresh.isEmpty()) break
+            ranked = SearchRank.rank(q, ranked + fresh).take(limit)
+            cur = more
+        }
+        return ranked
     }
 
     /** Public playlist cards from an InnerTube playlist search, without NewPipe's page parse. */

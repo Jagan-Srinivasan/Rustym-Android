@@ -70,7 +70,7 @@ fun TrackRow(
     onLongClick: (() -> Unit)? = null,
 ) {
     ListItem(
-        modifier = Modifier.clickable(onClick = onClick, onLongClick = onLongClick),
+        modifier = Modifier.clickable(onClick = onClick),
         colors = ListItemDefaults.colors(
             containerColor = when {
                 isCurrent -> Accent.copy(alpha = 0.10f)

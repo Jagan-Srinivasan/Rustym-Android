@@ -69,6 +69,7 @@ import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items as gridItems
+import androidx.compose.foundation.lazy.grid.itemsIndexed as gridItemsIndexed
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.text.KeyboardActions
@@ -1312,6 +1313,7 @@ fun SearchScreen(vm: PlayerVM) {
                             }
                         }
                     }
+                }
                 else -> LazyColumn(
                     modifier = Modifier.weight(1f),
                     contentPadding = PaddingValues(bottom = 8.dp),
@@ -1351,7 +1353,7 @@ fun SearchScreen(vm: PlayerVM) {
                             verticalArrangement = Arrangement.spacedBy(8.dp),
                             horizontalArrangement = Arrangement.spacedBy(8.dp),
                         ) {
-                            itemsIndexed(cards, key = { i, c -> "${c.id}-${c.title}-$i" }) { index, card ->
+                            gridItemsIndexed(cards, key = { i, c -> "${c.id}-${c.title}-$i" }) { index, card ->
                                 BrowseTile(
                                     label = card.title,
                                     icon = BrowseIcons[index % BrowseIcons.size],
@@ -1464,6 +1466,7 @@ fun LibraryScreen(vm: PlayerVM) {
                     it == LibTabRecent -> Triple("Recent", Icons.Filled.History, "${vm.recent.size} songs")
                     it == LibTabPlaylists -> Triple("Playlists", Icons.Filled.QueueMusic, vm.playlists?.let { l -> "${l.size} playlists" } ?: "YouTube Music")
                     it == LibTabStats -> Triple("Stats", Icons.Filled.BarChart, "Your listening")
+                    else -> Triple("Library", Icons.Filled.Favorite, "")
                 }
                 LibTabCard(label, icon, sub, selected = tab == it) { tabIndex = entries.indexOf(it) }
             }

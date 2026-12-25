@@ -1161,7 +1161,8 @@ fun SearchScreen(vm: PlayerVM) {
                             Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(horizontal = horizontal, vertical = 2.dp),
                             horizontalArrangement = Arrangement.spacedBy(6.dp),
                         ) {
-                            SearchTab.entries.forEach { tab -> SearchTabChip(tab, tab == searchType) { selectTab(tab) } }
+                            val tabs = SearchTab.entries
+                            tabs.forEach { tab -> SearchTabChip(tab, tab == searchType) { selectTab(tab) } }
                         }
                     }
                     PullToRefreshBox(
@@ -1441,7 +1442,8 @@ fun LibraryScreen(vm: PlayerVM) {
             Modifier.horizontalScroll(rememberScrollState()).padding(horizontal = 16.dp, vertical = 8.dp),
             horizontalArrangement = Arrangement.spacedBy(10.dp),
         ) {
-            LibTab.entries.forEach {
+            val tabs = LibTab.entries
+            tabs.forEach {
                 val sub = when (it) {
                     LibTab.Favourites -> "${vm.favorites.size} songs"
                     LibTab.Recent -> "${vm.recent.size} songs"

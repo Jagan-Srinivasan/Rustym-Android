@@ -92,6 +92,11 @@ class MainActivity : ComponentActivity() {
         handleIntent(intent)
     }
 
+    override fun onResume() {
+        super.onResume()
+        AutoUpdater.onAppForeground()
+    }
+
     /** "Open with Rustym" on an audio file from a file manager, browser or chat app. */
     private fun handleIntent(i: Intent?) {
         val uri = i?.data ?: return
@@ -122,15 +127,7 @@ private fun RustymRoot(vm: PlayerVM = viewModel()) {
 
     // ---- app update: auto-check at startup + "What's new" after an update ----
     var updateRelease by remember { mutableStateOf<Updater.Release?>(null) }
-    var autoUpdateDialog by remember { mutableStateOf(false) }
     var whatsNew by remember { mutableStateOf<Pair<String, Updater.Release?>?>(null) }
-    // Any auto-update run (startup or the Settings switch) shows a progress message box.
-    LaunchedEffect(AutoUpdater.busy) {
-        if (AutoUpdater.busy) {
-            autoUpdateDialog = true
-            updateRelease = null
-        }
-    }
     LaunchedEffect(Unit) {
         val info = runCatching { context.packageManager.getPackageInfo(context.packageName, 0) }.getOrNull() ?: return@LaunchedEffect
         val verCode = info.longVersionCode.toInt()
@@ -155,7 +152,7 @@ private fun RustymRoot(vm: PlayerVM = viewModel()) {
             if (Updater.isNewer(latest.tag, verName)) {
                 if (AutoUpdater.enabled) {
                     // Auto-update mode: show the progress message box, not the release prompt.
-                    autoUpdateDialog = true
+                    updateRelease = null
                     if (!AutoUpdater.busy) AutoUpdater.run(context)
                 } else {
                     updateRelease = latest
@@ -213,8 +210,8 @@ private fun RustymRoot(vm: PlayerVM = viewModel()) {
         whatsNew?.let { (ver, release) ->
             WhatsNewDialog(release, ver) { whatsNew = null }
         }
-        if (autoUpdateDialog) {
-            AutoUpdateProgressDialog { autoUpdateDialog = false }
+        if (AutoUpdater.showDialog) {
+            AutoUpdateProgressDialog { AutoUpdater.hideDialog() }
         }
         updateRelease?.let { release ->
             UpdateAvailableDialog(

@@ -1720,11 +1720,11 @@ fun UpdateAvailableDialog(release: Updater.Release, onOpen: () -> Unit, onDismis
 
 /** Message box that shows auto-update progress (check, download, install) and the result. */
 @Composable
-fun AutoUpdateProgressDialog(onDismiss: () -> Unit) {
+fun AutoUpdateProgressDialog(onClose: () -> Unit) {
     val busy = AutoUpdater.busy
     val message = AutoUpdater.status ?: if (busy) "Checking for updates…" else "Update finished."
     AlertDialog(
-        onDismissRequest = { if (!busy) onDismiss() },
+        onDismissRequest = { if (!busy) onClose() },
         properties = DialogProperties(dismissOnBackPress = !busy, dismissOnClickOutside = !busy),
         title = { Text(if (busy) "Updating Rustym" else "Rustym update") },
         text = {
@@ -1734,7 +1734,11 @@ fun AutoUpdateProgressDialog(onDismiss: () -> Unit) {
             }
         },
         confirmButton = {
-            if (!busy) TextButton(onClick = onDismiss) { Text("OK", color = Accent) }
+            if (busy) {
+                TextButton(onClick = onClose) { Text("Hide", color = Dim) }
+            } else {
+                TextButton(onClick = onClose) { Text("OK", color = Accent) }
+            }
         },
     )
 }

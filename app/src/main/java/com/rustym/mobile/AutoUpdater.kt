@@ -37,6 +37,14 @@ object AutoUpdater {
         private set
     var status by mutableStateOf<String?>(null)
         private set
+    /** True while the progress message box should be on screen. */
+    var showDialog by mutableStateOf(false)
+        private set
+
+    /** Closes the progress message box; the update keeps running in the background. */
+    fun hideDialog() {
+        showDialog = false
+    }
 
     /** How one install session ended. */
     private sealed interface InstallResult {
@@ -64,6 +72,7 @@ object AutoUpdater {
     suspend fun run(context: Context): String {
         if (busy) return "An update is already in progress…"
         busy = true
+        showDialog = true
         try {
             val versionName = context.packageManager.getPackageInfo(context.packageName, 0).versionName.orEmpty()
             status = "Checking for updates…"
@@ -85,13 +94,13 @@ object AutoUpdater {
                 if (pct != null) status = "Downloading… $pct%"
             } ?: return "Download failed - check your connection.".also { status = it }
 
-            status = "Installing Rustym ${latest.tag.removePrefix("v")}…"
+            status = "Preparing the install…"
             val result = runCatching { installWithBestFlow(context, apk) }.getOrElse { e ->
                 InstallResult.Failed(e.message.orEmpty().ifBlank { "Android refused the install." })
             }
             return when (result) {
                 InstallResult.Installed ->
-                    "Install confirmed - the new version starts when it finishes.".also { status = it }
+                    "Installed - Rustym restarts with the new version.".also { status = it }
                 InstallResult.Cancelled -> {
                     apk.delete()
                     "Update cancelled - nothing was changed.".also { status = it }
@@ -155,12 +164,19 @@ object AutoUpdater {
         if (quietAllowed) {
             val quiet = stageInstall(context, apk, requireUserAction = false)
             if (quiet !is InstallResult.Refused) return quiet
-            status = "Opening the update dialog…"
+            status = "Android refused the quiet install - opening the update dialog…"
         }
         val dialog = stageInstall(context, apk, requireUserAction = true)
         return if (dialog is InstallResult.Refused) {
             InstallResult.Failed("Android refused the install.")
         } else dialog
+    }
+
+    /** Called when Rustym comes back to the screen; moves past the confirm step if the user returned. */
+    fun onAppForeground() {
+        if (busy && status?.startsWith("Waiting for you to confirm") == true) {
+            status = "Android is installing the update… If the update dialog is still open, confirm it there."
+        }
     }
 
     /** Xiaomi's HyperOS aborts quiet self-updates with "Permission denied". */
@@ -202,7 +218,7 @@ object AutoUpdater {
                         cardShown = true
                         @Suppress("DEPRECATION")
                         val confirm = extras.get(Intent.EXTRA_INTENT) as? Intent
-                        status = "Confirm the update in the dialog…"
+                        status = "Waiting for you to confirm in Android's update dialog. Play Protect may also ask to scan."
                         val opened = confirm != null && runCatching {
                             confirm.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
                             appContext.startActivity(confirm)
@@ -241,6 +257,7 @@ object AutoUpdater {
                 appContext.registerReceiver(receiver, filter)
             }
 
+            status = "Preparing the install…"
             withContext(Dispatchers.IO) {
                 installer.openSession(sessionId).use { session ->
                     session.openWrite("rustym_apk", 0, apk.length()).use { out ->

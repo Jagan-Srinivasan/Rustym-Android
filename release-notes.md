@@ -1,20 +1,16 @@
-# Rustym v1.1.1 🎵
+# Rustym v1.1.2 🎵
 
-**Auto-update now completes on Xiaomi HyperOS instead of showing an install error.**
+**Auto-update now shows its progress in a message dialog.**
 
 ---
 
-## 📲 Auto-update fix
+## 📲 Auto-update progress dialog
 
-- **Fixed "Install didn't finish" on HyperOS:** Xiaomi blocks quiet self-updates and answers with `INSTALL_FAILED_ABORTED: Permission denied`. Rustym now asks Android for the normal update dialog on Xiaomi, POCO and Redmi phones, so the update installs after you confirm it.
-- **Retry with the dialog on other phones:** if a phone refuses a quiet install, Rustym retries once with Android's update dialog instead of showing an error.
-- **Clearer result messages:** closing the dialog now says "Update cancelled - nothing was changed" instead of an install failure.
-- **Cleanup:** failed or cancelled install sessions and the downloaded APK are removed.
-
-## 📝 Good to know
-
-- On Xiaomi HyperOS, every update shows Android's one-tap confirmation. Google Play Protect can also ask to scan the new APK; choose **Install without scanning** to continue without a scan.
-- Rustym does not change your app data, settings or sign-in during an update.
+- **Progress dialog instead of the release prompt:** when auto-update is on and a new release is found, Rustym shows an "Updating Rustym" dialog instead of "Update available".
+- **Live steps:** the dialog shows each step: checking, downloading with percent, installing, or asking you to confirm in Android's update dialog.
+- **Result message:** when the run ends, the dialog shows the result (installed, cancelled, or failed) with an OK button.
+- **Settings switch:** turning on "Auto-update & install" in Settings also opens this progress dialog.
+- **No change when auto-update is off:** the "Update available" prompt is still shown.
 
 ---
 
@@ -25,4 +21,4 @@
 
 ---
 
-**Full changelog:** https://github.com/Jagan-Srinivasan/Rustym-Android/compare/v1.1.0...v1.1.1
+**Full changelog:** https://github.com/Jagan-Srinivasan/Rustym-Android/compare/v1.1.1...v1.1.2

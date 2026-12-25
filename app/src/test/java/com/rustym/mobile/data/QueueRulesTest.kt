@@ -30,7 +30,8 @@ class QueueRulesTest {
         val items = listOf(track("a"), track("b", queued = true), track("c", queued = true), track("d"))
         // After the playing row (0), skip the two queued rows so adds stay in order.
         assertEquals(3, QueueRules.playNextIndex(items, 0))
-        assertEquals(2, QueueRules.playNextIndex(listOf(track("a"), track("b")), 0))
+        // No queued rows: the next song goes right after the playing row.
+        assertEquals(1, QueueRules.playNextIndex(listOf(track("a"), track("b")), 0))
     }
 
     @Test fun enqueueGoesAheadOfAutoplayFiller() {
@@ -58,9 +59,10 @@ class QueueRulesTest {
 
     @Test fun trimPlayedKeepsBoundedTail() {
         val items = (0 until 10).map { track("t$it") }
+        // keep = 3 played rows before the playing row (t5, t6, t7) + t8 + t9 after it.
         val (trimmed, index) = QueueRules.trimPlayed(items, current = 8, keep = 3)
-        assertEquals(listOf("t6", "t7", "t8", "t9"), trimmed.map { it.id })
-        assertEquals(2, index)
+        assertEquals(listOf("t5", "t6", "t7", "t8", "t9"), trimmed.map { it.id })
+        assertEquals(3, index)
 
         val (same, sameIndex) = QueueRules.trimPlayed(items, current = 2, keep = 3)
         assertEquals(10, same.size)

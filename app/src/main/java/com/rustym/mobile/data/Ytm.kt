@@ -227,6 +227,38 @@ object Ytm {
     private fun tracksIn(n: Any?): List<Track> =
         findAll(n, "musicResponsiveListItemRenderer").mapNotNull { (it as? JSONObject)?.let(::trackFromRow) }
 
+    /** Parse one responsive row into a browsable search card, preserving YouTube Music's type. */
+    private fun cardFromRow(r: JSONObject, forceKind: String? = null): SearchCard? {
+        if (r.opt("musicItemRendererDisplayPolicy")?.toString()?.contains("GREY_OUT") == true) return null
+        val title = colRuns(r, 0).joinToString("") { it.optString("text") }.trim()
+            .ifEmpty { runsText(r.optJSONObject("title")) }
+        if (title.isEmpty()) return null
+        val bid = navBrowse(r)
+        val pageType = (ptr(r, "navigationEndpoint", "browseEndpoint", "browseEndpointContextMusicConfig", "pageType") as? String)
+            ?: firstStr(r, "pageType").orEmpty()
+        val vid = (ptr(r, "playlistItemData", "videoId") as? String) ?: firstStr(r, "videoId")
+        val kind = forceKind ?: when {
+            bid != null && bid.startsWith("UC") -> "Artist"
+            pageType.contains("ALBUM") || pageType.contains("AUDIOBOOK") -> "Album"
+            bid != null && (bid.startsWith("VL") || bid.startsWith("MPRE")) -> "Playlist"
+            vid != null -> "Song"
+            bid != null -> "Playlist"
+            else -> return null
+        }
+        return when (kind) {
+            "Song", "Video" -> {
+                val t = trackFromRow(r) ?: return null
+                SearchCard(kind, t.id, t.title, t.artist, t.thumb)
+            }
+            else -> {
+                val id = bid ?: return null
+                val subtitle = colRuns(r, 1).joinToString("") { it.optString("text") }.trim()
+                    .ifEmpty { runsText(r.optJSONObject("subtitle")) }
+                SearchCard(kind, id, title, subtitle, thumbOf(r))
+            }
+        }
+    }
+
     private fun nextToken(resp: Any?): String? {
         val all = ArrayList<JSONObject>()
         walk(resp, all)
@@ -264,6 +296,10 @@ object Ytm {
 
     private const val SONG_FILTER_PARAMS = "EgWKAQIIAWoKEAkQBRAKEAMQBA=="
     private const val PLAYLIST_FILTER_PARAMS = "EgeKAQQoADgBagwQDhAKEAMQBRAJEAQ="
+    private const val VIDEO_FILTER_PARAMS = "EgWKAQIQAWoKEAkQChAFEAMQBA=="
+    private const val ALBUM_FILTER_PARAMS = "EgWKAQIYAWoKEAkQChAFEAMQBA=="
+    private const val ARTIST_FILTER_PARAMS = "EgWKAQIgAWoKEAkQChAFEAMQBA=="
+    private const val COMMUNITY_PLAYLIST_FILTER_PARAMS = "EgeKAQQoAEABagoQAxAEEAoQCRAF"
 
     /** Songs-only search through InnerTube (same filter and order as YouTube Music's Songs tab). */
     @Throws(IOException::class)
@@ -359,6 +395,174 @@ object Ytm {
                         ?.let { runs -> (0 until runs.length()).joinToString("") { k -> runs.optJSONObject(k)?.optString("text").orEmpty() } }
                         ?.trim()
                 if (!text.isNullOrBlank() && !out.contains(text)) out.add(text)
+            }
+        }
+        return out
+    }
+
+    // ------------------------------------------------------------ Limusic-style search
+
+    /** YouTube Music's unfiltered "All" tab: top result, songs and category shelves, in server order. */
+    @Throws(IOException::class)
+    fun searchAll(query: String): SearchAll {
+        val q = query.trim()
+        if (q.isEmpty()) return SearchAll()
+        val resp = call("search", JSONObject().put("query", q))
+        val card = findAll(resp, "musicCardShelfRenderer").firstOrNull() as? JSONObject
+        var top: SearchCard? = null
+        var topSongs = emptyList<Track>()
+        if (card != null) {
+            val head = findAll(card, "musicCardShelfHeaderBasicRenderer").firstOrNull() as? JSONObject ?: card
+            val title = runsText(head.optJSONObject("title")).ifEmpty { runsText(card.optJSONObject("title")) }
+            val sub = runsText(head.optJSONObject("subtitle")).ifEmpty { runsText(card.optJSONObject("subtitle")) }
+            val thumb = thumbOf(head).ifEmpty { thumbOf(card) }
+            val bid = navBrowse(head) ?: navBrowse(card)
+            val vid = firstStr(head, "videoId") ?: firstStr(card, "videoId")
+            val kind = when {
+                vid != null -> "Song"
+                bid != null && bid.startsWith("UC") -> "Artist"
+                firstStr(head, "pageType").orEmpty().contains("ALBUM") ||
+                    firstStr(card, "pageType").orEmpty().contains("ALBUM") -> "Album"
+                bid != null -> "Playlist"
+                else -> ""
+            }
+            val id = if (kind == "Song") vid else bid
+            if (title.isNotEmpty() && id != null && kind.isNotEmpty()) {
+                top = SearchCard(kind, id, title, sub, thumb)
+            }
+            topSongs = tracksIn(card).distinctBy { it.id }.take(3)
+        }
+
+        val songs = ArrayList<Track>()
+        val albums = ArrayList<SearchCard>()
+        val artists = ArrayList<SearchCard>()
+        val playlists = ArrayList<SearchCard>()
+        val videos = ArrayList<Track>()
+        val seenSongs = HashSet<String>()
+        val seenAlbums = HashSet<String>()
+        val seenArtists = HashSet<String>()
+        val seenPlaylists = HashSet<String>()
+        val seenVideos = HashSet<String>()
+        fun addRow(row: JSONObject) {
+            val track = trackFromRow(row)
+            if (track != null) {
+                if (seenSongs.add(track.id)) songs += track
+                return
+            }
+            when (val c = cardFromRow(row) ?: return) {
+                "Album" -> if (seenAlbums.add(c.id)) albums += c
+                "Artist" -> if (seenArtists.add(c.id)) artists += c
+                "Playlist" -> if (seenPlaylists.add(c.id)) playlists += c
+                "Video" -> if (seenVideos.add(c.id)) videos += c.asTrack
+            }
+        }
+        val shelves = findAll(resp, "musicShelfRenderer")
+        if (shelves.isEmpty()) {
+            for (any in findAll(resp, "musicResponsiveListItemRenderer")) (any as? JSONObject)?.let(::addRow)
+        } else {
+            for (s in shelves) {
+                val sh = s as? JSONObject ?: continue
+                val shelfTitle = runsText(sh.optJSONObject("title")?.optJSONObject("musicShelfTitleRenderer")?.optJSONObject("title"))
+                    .ifEmpty { sh.optJSONObject("title")?.let(::runsText).orEmpty() }
+                val videoShelf = shelfTitle.contains("video", ignoreCase = true)
+                val rows = sh.optJSONArray("contents") ?: continue
+                for (i in 0 until rows.length()) {
+                    val row = rows.optJSONObject(i)?.optJSONObject("musicResponsiveListItemRenderer") ?: continue
+                    if (videoShelf) {
+                        val t = trackFromRow(row)
+                        if (t != null && seenVideos.add(t.id)) videos += t else addRow(row)
+                    } else addRow(row)
+                }
+            }
+        }
+        return SearchAll(top, topSongs, songs, albums, artists, playlists, videos)
+    }
+
+    /** Filtered search for a single category tab (Albums, Artists, Playlists, Videos). */
+    @Throws(IOException::class)
+    fun searchCards(query: String, params: String, kind: String, limit: Int = 30): List<SearchCard> {
+        val q = query.trim()
+        if (q.isEmpty()) return emptyList()
+        val resp = call("search", JSONObject().put("query", q).put("params", params))
+        val out = ArrayList<SearchCard>()
+        val seen = HashSet<String>()
+        fun add(n: Any?) {
+            for (any in findAll(n, "musicResponsiveListItemRenderer")) {
+                val r = any as? JSONObject ?: continue
+                val c = cardFromRow(r, forceKind = kind) ?: continue
+                if (seen.add(c.id)) out += c
+                if (out.size >= limit) return
+            }
+        }
+        add(resp)
+        if (out.size < limit) {
+            val tok = nextToken(resp) ?: return out
+            val more = runCatching { call("search", JSONObject().put("continuation", tok)) }.getOrNull() ?: return out
+            add(more)
+        }
+        return out
+    }
+
+    /** Filtered results for one Search screen tab, preserving YouTube Music's order. */
+    @Throws(IOException::class)
+    fun searchCategory(query: String, category: String, limit: Int = 30): List<SearchCard> = when (category) {
+        "Songs" -> searchSongs(query, limit).map { SearchCard("Song", it.id, it.title, it.artist, it.thumb) }
+        "Videos" -> searchCards(query, VIDEO_FILTER_PARAMS, "Video", limit)
+        "Albums" -> searchCards(query, ALBUM_FILTER_PARAMS, "Album", limit)
+        "Artists" -> searchCards(query, ARTIST_FILTER_PARAMS, "Artist", limit)
+        "Playlists" -> searchCards(query, COMMUNITY_PLAYLIST_FILTER_PARAMS, "Playlist", limit)
+        else -> emptyList()
+    }
+
+    /** Live suggestions: text queries plus the suggested songs/artists/albums/playlists above them. */
+    @Throws(IOException::class)
+    fun searchSuggestionsRich(input: String): SearchSuggestions {
+        if (input.isBlank()) return SearchSuggestions()
+        val json = call("music/get_search_suggestions", JSONObject().put("input", input.trim()))
+        val contents = json.optJSONArray("contents") ?: return SearchSuggestions()
+        val queries = ArrayList<String>()
+        val items = ArrayList<SearchCard>()
+        for (i in 0 until contents.length()) {
+            val section = contents.optJSONObject(i)?.optJSONObject("searchSuggestionsSectionRenderer") ?: continue
+            val list = section.optJSONArray("contents") ?: continue
+            for (j in 0 until list.length()) {
+                val entry = list.optJSONObject(j) ?: continue
+                entry.optJSONObject("searchSuggestionRenderer")?.let { s ->
+                    val fromEndpoint = s.optJSONObject("navigationEndpoint")?.optJSONObject("searchEndpoint")
+                        ?.optString("query")?.trim()?.takeIf { it.isNotEmpty() }
+                    val text = fromEndpoint ?: s.optJSONObject("suggestion")?.optJSONArray("runs")
+                        ?.let { runs -> (0 until runs.length()).joinToString("") { k -> runs.optJSONObject(k)?.optString("text").orEmpty() } }
+                        ?.trim()
+                    if (!text.isNullOrBlank() && !queries.contains(text)) queries += text
+                }
+                entry.optJSONObject("musicResponsiveListItemRenderer")?.let { row ->
+                    cardFromRow(row)?.let { c -> if (items.none { it.id == c.id }) items += c }
+                }
+            }
+        }
+        return SearchSuggestions(queries, items)
+    }
+
+    /** YouTube Music's real moods & genres categories for the Search explore grid. */
+    @Throws(IOException::class)
+    fun moodCategories(): List<SearchCard> {
+        val resp = call("browse", JSONObject().put("browseId", "FEmusic_moods_and_genres"))
+        val out = ArrayList<SearchCard>()
+        val seen = HashSet<String>()
+        for (any in findAll(resp, "musicNavigationButtonRenderer")) {
+            val r = any as? JSONObject ?: continue
+            val title = runsText(r.optJSONObject("buttonText")).ifEmpty { runsText(r.optJSONObject("title")) }
+            val params = ptr(r, "clickCommand", "browseEndpoint", "params") as? String ?: continue
+            if (title.isEmpty() || !seen.add(title)) continue
+            out += SearchCard("Mood", params, title)
+        }
+        if (out.isEmpty()) {
+            for (any in findAll(resp, "musicTwoRowItemRenderer")) {
+                val r = any as? JSONObject ?: continue
+                val title = runsText(r.optJSONObject("title"))
+                val params = ptr(r, "navigationEndpoint", "browseEndpoint", "params") as? String ?: continue
+                if (title.isEmpty() || !seen.add(title)) continue
+                out += SearchCard("Mood", params, title)
             }
         }
         return out

@@ -66,11 +66,16 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.grid.GridCells
+import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
+import androidx.compose.foundation.lazy.grid.items as gridItems
+import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Bluetooth
+import androidx.compose.material.icons.filled.ArrowOutward
 import androidx.compose.material.icons.filled.Clear
 import androidx.compose.material.icons.filled.KeyboardArrowDown
 import androidx.compose.material.icons.filled.Pause
@@ -137,6 +142,8 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusManager
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextAlign
@@ -152,6 +159,8 @@ import com.rustym.mobile.Updater
 import com.rustym.mobile.data.Track
 import com.rustym.mobile.playback.AudioCache
 import com.rustym.mobile.playback.AudioFx
+import com.rustym.mobile.data.SearchAll
+import com.rustym.mobile.data.SearchCard
 import com.rustym.mobile.data.Yt
 import com.rustym.mobile.data.Ytm
 import com.rustym.mobile.data.thumbnailFor
@@ -458,6 +467,10 @@ private val BrowseIcons = listOf(
     Icons.Filled.FavoriteBorder, Icons.Filled.History, Icons.Filled.Search,
 )
 
+private enum class SearchTab(val label: String) {
+    All("All"), Songs("Songs"), Videos("Videos"), Albums("Albums"), Artists("Artists"), Playlists("Playlists"),
+}
+
 /** Compact section header with the same accent dot as SectionTitle, plus an optional action. */
 @Composable
 private fun SearchSectionHeader(
@@ -484,19 +497,24 @@ private fun SearchSectionHeader(
 }
 
 @Composable
-private fun SearchChip(text: String, onClick: () -> Unit) {
+private fun SearchChip(text: String, onClick: () -> Unit, onForget: (() -> Unit)? = null) {
     Surface(
         onClick = onClick,
         shape = RoundedCornerShape(16.dp),
         color = Surface2,
     ) {
         Row(
-            Modifier.height(32.dp).padding(horizontal = 10.dp),
+            Modifier.height(32.dp).padding(start = 10.dp, end = if (onForget != null) 2.dp else 10.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(6.dp),
         ) {
             Icon(Icons.Filled.History, null, Modifier.size(14.dp), tint = Dim)
             Text(text, Modifier.widthIn(max = 160.dp), style = MaterialTheme.typography.labelMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            if (onForget != null) {
+                IconButton(onClick = onForget, modifier = Modifier.size(24.dp)) {
+                    Icon(Icons.Filled.Clear, "Forget", Modifier.size(12.dp), tint = Dim)
+                }
+            }
         }
     }
 }
@@ -526,16 +544,151 @@ private fun BrowseTile(
 }
 
 @Composable
+private fun SearchTabChip(tab: SearchTab, selected: Boolean, onClick: () -> Unit) {
+    FilterChip(
+        selected = selected,
+        onClick = onClick,
+        label = { Text(tab.label, style = MaterialTheme.typography.labelMedium) },
+        colors = FilterChipDefaults.filterChipColors(
+            containerColor = Surface2,
+            labelColor = MaterialTheme.colorScheme.onBackground,
+            selectedContainerColor = Accent,
+            selectedLabelColor = OnAccent,
+        ),
+        border = null,
+    )
+}
+
+@Composable
+private fun TopSearchResultCard(card: SearchCard, onClick: (SearchCard) -> Unit) {
+    Surface(
+        modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 6.dp).clickable { onClick(card) },
+        shape = RoundedCornerShape(14.dp),
+        color = Surface2,
+    ) {
+        Row(
+            Modifier.padding(10.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            Art(card.thumb, 52.dp, corner = if (card.kind == "Artist") 26.dp else 10.dp)
+            Column(Modifier.weight(1f)) {
+                Text("Top result", color = Dim, style = MaterialTheme.typography.labelMedium)
+                Text(card.title, maxLines = 2, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.titleMedium)
+                if (card.subtitle.isNotBlank()) {
+                    Text(card.subtitle, color = Dim, maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.bodySmall)
+                }
+            }
+            FilledIconButton(
+                onClick = { onClick(card) },
+                modifier = Modifier.size(40.dp),
+                colors = androidx.compose.material3.IconButtonDefaults.filledIconButtonColors(
+                    containerColor = Accent, contentColor = OnAccent,
+                ),
+            ) {
+                Icon(Icons.Filled.PlayArrow, "Play", Modifier.size(22.dp))
+            }
+        }
+    }
+}
+
+@Composable
+private fun SearchCardTile(
+    card: SearchCard,
+    onClick: () -> Unit,
+    circular: Boolean = false,
+    modifier: Modifier = Modifier,
+) {
+    Column(
+        modifier.clip(RoundedCornerShape(10.dp)).clickable(onClick = onClick).padding(8.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+    ) {
+        Art(card.thumb, 104.dp, corner = if (circular) 52.dp else 10.dp, thumbPx = 240)
+        Text(
+            card.title,
+            modifier = Modifier.padding(top = 8.dp),
+            style = MaterialTheme.typography.titleSmall,
+            maxLines = 2,
+            overflow = TextOverflow.Ellipsis,
+            textAlign = TextAlign.Center,
+        )
+        if (card.subtitle.isNotBlank()) {
+            Text(
+                card.subtitle,
+                color = Dim,
+                style = MaterialTheme.typography.bodySmall,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                textAlign = TextAlign.Center,
+            )
+        }
+    }
+}
+
+@Composable
+private fun SearchShelf(
+    title: String,
+    cards: List<SearchCard>,
+    onClick: (SearchCard) -> Unit,
+    onSeeAll: () -> Unit,
+) {
+    SearchSectionHeader(title, Modifier.padding(horizontal = 16.dp)) {
+        TextButton(
+            onClick = onSeeAll,
+            contentPadding = PaddingValues(horizontal = 8.dp, vertical = 0.dp),
+        ) { Text("See all", color = Accent, style = MaterialTheme.typography.labelLarge) }
+    }
+    LazyRow(
+        Modifier.fillMaxWidth(),
+        contentPadding = PaddingValues(horizontal = 8.dp),
+        horizontalArrangement = Arrangement.spacedBy(4.dp),
+    ) {
+        items(cards, key = { "${it.kind}-${it.id}" }) { card ->
+            SearchCardTile(
+                card,
+                { onClick(card) },
+                circular = card.kind == "Artist",
+                modifier = Modifier.width(120.dp),
+            )
+        }
+    }
+}
+
+@Composable
+private fun SuggestItemRow(card: SearchCard, onClick: () -> Unit) {
+    Row(
+        Modifier.fillMaxWidth().clickable(onClick = onClick).padding(horizontal = 16.dp, vertical = 6.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(12.dp),
+    ) {
+        Art(card.thumb, 40.dp, corner = if (card.kind == "Artist") 20.dp else 4.dp, thumbPx = 120)
+        Column(Modifier.weight(1f)) {
+            Text(card.title, style = MaterialTheme.typography.labelMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            if (card.subtitle.isNotBlank()) {
+                Text(card.subtitle, color = Dim, style = MaterialTheme.typography.bodySmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            }
+        }
+        Icon(Icons.Filled.Search, null, Modifier.size(16.dp), tint = Dim)
+    }
+}
+
+@Composable
 fun SearchScreen(vm: PlayerVM) {
     val context = LocalContext.current
     val prefs = remember { context.getSharedPreferences("rustym_settings", android.content.Context.MODE_PRIVATE) }
     var query by rememberSaveable { mutableStateOf("") }
-    var results by remember { mutableStateOf<List<Track>?>(null) }
+    var allResult by remember { mutableStateOf<SearchAll?>(null) }
+    var cardResults by remember { mutableStateOf<List<SearchCard>>(emptyList()) }
+    var searchType by rememberSaveable { mutableStateOf(SearchTab.All) }
+    val loadedCategories = remember { mutableSetOf<String>() }
+    var categoryLoading by remember { mutableStateOf(false) }
     var loading by remember { mutableStateOf(false) }
     var error by remember { mutableStateOf<String?>(null) }
     var suggestions by remember { mutableStateOf<List<String>>(emptyList()) }
+    var suggestionItems by remember { mutableStateOf<List<SearchCard>>(emptyList()) }
     var searchJob by remember { mutableStateOf<Job?>(null) }
     var browseExpanded by rememberSaveable { mutableStateOf(false) }
+    var browseCategories by remember { mutableStateOf<List<String>>(ExploreMoods) }
     // Recent searches are stored as JSON, so any text (including "|") is safe.
     var recent by remember {
         mutableStateOf(
@@ -551,9 +704,16 @@ fun SearchScreen(vm: PlayerVM) {
     var trending by remember { mutableStateOf<List<Track>?>(null) }
     val scope = rememberCoroutineScope()
     val focus: FocusManager = LocalFocusManager.current
+    val focusRequester = remember { FocusRequester() }
 
     fun saveRecent(q: String) {
         val list = (listOf(q) + recent.filter { it != q }).take(8)
+        recent = list
+        prefs.edit().putString("recent_searches", org.json.JSONArray(list).toString()).apply()
+    }
+
+    fun forgetRecent(q: String) {
+        val list = recent.filterNot { it == q }
         recent = list
         prefs.edit().putString("recent_searches", org.json.JSONArray(list).toString()).apply()
     }
@@ -570,38 +730,85 @@ fun SearchScreen(vm: PlayerVM) {
         loading = true
         error = null
         suggestions = emptyList()
+        suggestionItems = emptyList()
+        allResult = null
+        cardResults = emptyList()
+        categoryLoading = false
+        searchType = SearchTab.All
         saveRecent(q)
         // Cancel the older request, so a slow search cannot overwrite a newer one.
         searchJob?.cancel()
         searchJob = scope.launch {
             val r = withContext(Dispatchers.IO) {
-                // Exact YouTube Music Songs-tab results in YouTube Music's order.
-                runCatching {
-                    val primary = runCatching {
-                        if (vm.account != null) Ytm.search(q) else Yt.search(q)
-                    }.getOrNull()
-                    if (!primary.isNullOrEmpty()) primary else Yt.search(q)
+                // YouTube Music's All tab plus its Songs tab, both in the server's own order.
+                val all = runCatching { Ytm.searchAll(q) }
+                val songs = runCatching { Ytm.searchSongs(q, 40) }
+                if (all.isFailure && songs.isFailure) {
+                    throw all.exceptionOrNull() ?: IllegalStateException("network error")
                 }
+                all.getOrNull() ?: SearchAll(songs = songs.getOrDefault(emptyList()))
             }
             if (query.trim() != q) return@launch
             loading = false
-            r.onSuccess { results = it; vm.prefetchTracks(it.take(2)) }
+            r.onSuccess { allResult = it; vm.prefetchTracks(it.songs.take(2)) }
                 .onFailure { error = "Search failed: ${it.message ?: "network error"}" }
+        }
+    }
+
+    fun selectTab(tab: SearchTab) {
+        searchType = tab
+        val q = query.trim()
+        if (q.isEmpty() || tab == SearchTab.All || tab == SearchTab.Songs) {
+            categoryLoading = false
+            return
+        }
+        val key = "$q|${tab.label}"
+        if (key in loadedCategories) {
+            categoryLoading = false
+            return
+        }
+        categoryLoading = true
+        error = null
+        searchJob?.cancel()
+        searchJob = scope.launch {
+            val r = withContext(Dispatchers.IO) { runCatching { Ytm.searchCategory(q, tab.label) } }
+            if (query.trim() != q || searchType != tab) return@launch
+            categoryLoading = false
+            r.onSuccess { cardResults = it; loadedCategories += key }
+                .onFailure { error = "Search failed: ${it.message ?: "network error"}" }
+        }
+    }
+
+    fun onCardClick(card: SearchCard) {
+        when (card.kind) {
+            "Song", "Video" -> vm.playOne(card.asTrack)
+            "Album", "Playlist" -> vm.openPlaylist(card.asPlaylist)
+            "Artist", "Mood" -> doSearch(card.title)
         }
     }
 
     // After rotation, repeat the last search so the results come back.
     LaunchedEffect(Unit) {
-        if (query.isNotBlank() && results == null) doSearch(query.trim())
+        if (query.isNotBlank() && allResult == null) doSearch(query.trim())
     }
 
-    // Live YouTube Music suggestions while typing (debounced).
+    // Live YouTube Music suggestions (queries + suggested entities) while typing.
     LaunchedEffect(query, loading) {
-        if (loading || query.isBlank()) { suggestions = emptyList(); return@LaunchedEffect }
+        val q = query.trim()
+        if (loading || q.isEmpty()) { suggestions = emptyList(); suggestionItems = emptyList(); return@LaunchedEffect }
         delay(280)
-        suggestions = withContext(Dispatchers.IO) {
-            runCatching { Ytm.searchSuggestions(query.trim()) }.getOrDefault(emptyList())
+        if (q != query.trim() || loading) return@LaunchedEffect
+        val r = withContext(Dispatchers.IO) { runCatching { Ytm.searchSuggestionsRich(q) } }
+        if (q != query.trim() || loading) return@LaunchedEffect
+        r.onSuccess { suggestions = it.queries; suggestionItems = it.items }
+    }
+
+    // Real YouTube Music mood/genre categories when available; keep curated fallback offline.
+    LaunchedEffect(Unit) {
+        val cats = withContext(Dispatchers.IO) {
+            runCatching { Ytm.moodCategories().map { it.title } }.getOrDefault(emptyList())
         }
+        if (cats.size >= 6) browseCategories = cats
     }
 
     // Trending picks for the idle/explore state.
@@ -620,14 +827,15 @@ fun SearchScreen(vm: PlayerVM) {
         Column(Modifier.fillMaxSize().background(Bg)) {
             OutlinedTextField(
                 value = query,
-                onValueChange = { query = it; results = null; error = null; searchJob?.cancel(); loading = false },
-                modifier = Modifier.fillMaxWidth().padding(horizontal = horizontal, vertical = 10.dp).height(48.dp),
+                onValueChange = { query = it; allResult = null; cardResults = emptyList(); error = null; searchJob?.cancel(); loading = false },
+                modifier = Modifier.fillMaxWidth().padding(horizontal = horizontal, vertical = 10.dp).height(48.dp)
+                    .focusRequester(focusRequester),
                 placeholder = { Text("Songs, artists, moods…", style = MaterialTheme.typography.bodyMedium) },
                 leadingIcon = { Icon(Icons.Filled.Search, null, Modifier.size(20.dp), tint = if (query.isNotBlank()) Accent else Dim) },
                 trailingIcon = {
-                    if (query.isNotEmpty()) IconButton(onClick = { query = ""; results = null; suggestions = emptyList() }) {
-                        Icon(Icons.Filled.Clear, "Clear", Modifier.size(20.dp))
-                    }
+                    if (query.isNotEmpty()) IconButton(onClick = {
+                        query = ""; allResult = null; cardResults = emptyList(); suggestions = emptyList(); suggestionItems = emptyList()
+                    }) { Icon(Icons.Filled.Clear, "Clear", Modifier.size(20.dp)) }
                 },
                 singleLine = true,
                 keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
@@ -637,70 +845,106 @@ fun SearchScreen(vm: PlayerVM) {
             )
             if (loading) LinearProgressIndicator(Modifier.fillMaxWidth().height(3.dp), color = Accent)
 
-            val list = results
+            val bundle = allResult
+            val isSuggesting = query.isNotBlank() && bundle == null && (suggestionItems.isNotEmpty() || suggestions.isNotEmpty())
             when {
-                error != null -> Box(Modifier.weight(1f).fillMaxWidth(), Alignment.Center) {
+                error != null && bundle == null && !isSuggesting -> Box(Modifier.weight(1f).fillMaxWidth(), Alignment.Center) {
                     Column(horizontalAlignment = Alignment.CenterHorizontally) {
                         EmptyNote(error!!)
                         TextButton(onClick = { error = null; doSearch(query.trim()) }) { Text("Retry", color = Accent) }
                     }
                 }
-                list != null && list.isEmpty() -> Box(Modifier.weight(1f).fillMaxWidth(), Alignment.Center) {
-                    EmptyNote("Nothing found for \"$query\".")
-                }
-                list != null -> LazyColumn(
-                    modifier = Modifier.weight(1f),
-                    contentPadding = PaddingValues(bottom = 8.dp),
-                ) {
-                    item {
-                        val top = list.firstOrNull()
-                        if (top != null) {
-                            Surface(
-                                modifier = Modifier.fillMaxWidth().padding(horizontal = horizontal, vertical = 6.dp)
-                                    .clickable { vm.play(list, 0) },
-                                shape = RoundedCornerShape(14.dp),
-                                color = Surface2,
-                            ) {
-                                Row(
-                                    Modifier.padding(10.dp),
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(12.dp),
-                                ) {
-                                    Art(top.thumb, 52.dp, corner = 10.dp)
-                                    Column(Modifier.weight(1f)) {
-                                        Text("Top result", color = Dim, style = MaterialTheme.typography.labelMedium)
-                                        Text(top.title, maxLines = 2, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.titleMedium)
-                                        Text(top.artist, color = Dim, maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.bodySmall)
+                bundle != null -> {
+                    if (!loading) {
+                        Row(
+                            Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(horizontal = horizontal, vertical = 2.dp),
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        ) {
+                            SearchTab.entries.forEach { tab -> SearchTabChip(tab, tab == searchType) { selectTab(tab) } }
+                        }
+                    }
+                    PullToRefreshBox(
+                        isRefreshing = loading,
+                        onRefresh = { doSearch(query.trim()) },
+                        modifier = Modifier.weight(1f),
+                    ) {
+                        if (categoryLoading) {
+                            Box(Modifier.fillMaxSize(), Alignment.Center) { CircularProgressIndicator(color = Accent, modifier = Modifier.size(26.dp), strokeWidth = 2.dp) }
+                        } else when {
+                            error != null -> Box(Modifier.fillMaxSize(), Alignment.Center) {
+                                Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                                    EmptyNote(error!!)
+                                    TextButton(onClick = { error = null; doSearch(query.trim()) }) { Text("Retry", color = Accent) }
+                                }
+                            }
+                            searchType == SearchTab.All -> {
+                                val nothing = bundle.songs.isEmpty() && bundle.top == null && bundle.albums.isEmpty() &&
+                                    bundle.artists.isEmpty() && bundle.playlists.isEmpty() && bundle.videos.isEmpty()
+                                if (nothing) {
+                                    Box(Modifier.fillMaxSize(), Alignment.Center) { EmptyNote("Nothing found for \"$query\".") }
+                                } else LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(bottom = 8.dp)) {
+                                    val top = bundle.top
+                                    if (top != null) item { TopSearchResultCard(top) { onCardClick(it) } }
+                                    if (bundle.songs.isNotEmpty()) {
+                                        item {
+                                            SearchSectionHeader("Songs", Modifier.padding(horizontal = horizontal)) {
+                                                TextButton(
+                                                    onClick = { selectTab(SearchTab.Songs) },
+                                                    contentPadding = PaddingValues(horizontal = 8.dp, vertical = 0.dp),
+                                                ) { Text("See all", color = Accent, style = MaterialTheme.typography.labelLarge) }
+                                            }
+                                        }
+                                        itemsIndexed(bundle.songs.take(5), key = { i, t -> "$i-${t.id}" }) { i, t ->
+                                            TrackRow(t, vm.current?.id == t.id, vm.isFavorite(t.id), { vm.play(bundle.songs, i) }, { vm.toggleFavorite(t) }, { vm.addToQueue(t) })
+                                        }
                                     }
-                                    FilledIconButton(
-                                        onClick = { vm.play(list, 0) },
-                                        modifier = Modifier.size(40.dp),
-                                        colors = androidx.compose.material3.IconButtonDefaults.filledIconButtonColors(
-                                            containerColor = Accent, contentColor = OnAccent,
-                                        ),
-                                    ) {
-                                        Icon(Icons.Filled.PlayArrow, "Play", Modifier.size(22.dp))
+                                    if (bundle.albums.isNotEmpty()) item {
+                                        SearchShelf("Albums", bundle.albums, ::onCardClick) { selectTab(SearchTab.Albums) }
+                                    }
+                                    if (bundle.artists.isNotEmpty()) item {
+                                        SearchShelf("Artists", bundle.artists, ::onCardClick) { selectTab(SearchTab.Artists) }
+                                    }
+                                    if (bundle.playlists.isNotEmpty()) item {
+                                        SearchShelf("Playlists", bundle.playlists, ::onCardClick) { selectTab(SearchTab.Playlists) }
+                                    }
+                                    if (bundle.videos.isNotEmpty()) item {
+                                        SearchShelf("Videos", bundle.videos.map { SearchCard("Video", it.id, it.title, it.artist, it.thumb) }, ::onCardClick) { selectTab(SearchTab.Videos) }
+                                    }
+                                }
+                            }
+                            searchType == SearchTab.Songs -> {
+                                if (bundle.songs.isEmpty()) {
+                                    Box(Modifier.fillMaxSize(), Alignment.Center) { EmptyNote("No songs found for \"$query\".") }
+                                } else LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(bottom = 8.dp)) {
+                                    itemsIndexed(bundle.songs, key = { i, t -> "$i-${t.id}" }) { i, t ->
+                                        TrackRow(t, vm.current?.id == t.id, vm.isFavorite(t.id), { vm.play(bundle.songs, i) }, { vm.toggleFavorite(t) }, { vm.addToQueue(t) })
+                                    }
+                                }
+                            }
+                            cardResults.isEmpty() -> Box(Modifier.fillMaxSize(), Alignment.Center) {
+                                EmptyNote("No ${searchType.label.lowercase()} found for \"$query\".")
+                            }
+                            else -> {
+                                val cols = if (wide) 4 else 2
+                                LazyVerticalGrid(
+                                    columns = GridCells.Fixed(cols),
+                                    modifier = Modifier.fillMaxSize(),
+                                    contentPadding = PaddingValues(horizontal = horizontal, vertical = 4.dp),
+                                    verticalArrangement = Arrangement.spacedBy(6.dp),
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                ) {
+                                    gridItems(cardResults, key = { "${it.kind}-${it.id}" }) { card ->
+                                        SearchCardTile(card, { onCardClick(card) }, circular = card.kind == "Artist")
                                     }
                                 }
                             }
                         }
                     }
-                    item {
-                        SearchSectionHeader("Songs", Modifier.padding(horizontal = horizontal)) {
-                            TextButton(
-                                onClick = { results = null; query = ""; suggestions = emptyList() },
-                                contentPadding = PaddingValues(horizontal = 8.dp, vertical = 0.dp),
-                            ) { Text("Back to explore", color = Accent, style = MaterialTheme.typography.labelLarge) }
-                        }
-                    }
-                    itemsIndexed(list, key = { i, t -> "$i-${t.id}" }) { i, t ->
-                        TrackRow(t, vm.current?.id == t.id, vm.isFavorite(t.id), { vm.play(list, i) }, { vm.toggleFavorite(t) }, { vm.addToQueue(t) })
-                    }
                 }
-                query.isNotBlank() && suggestions.isNotEmpty() -> LazyColumn(
-                    modifier = Modifier.weight(1f),
-                    contentPadding = PaddingValues(bottom = 8.dp),
-                ) {
+                isSuggesting -> LazyColumn(Modifier.weight(1f), contentPadding = PaddingValues(bottom = 8.dp)) {
+                    items(suggestionItems, key = { "${it.kind}-${it.id}" }) { card ->
+                        SuggestItemRow(card) { onCardClick(card) }
+                    }
                     item {
                         Row(
                             Modifier.fillMaxWidth().clickable { doSearch() }.padding(horizontal = horizontal, vertical = 10.dp),
@@ -710,13 +954,16 @@ fun SearchScreen(vm: PlayerVM) {
                             Text("Search for \"$query\"", Modifier.padding(start = 12.dp), style = MaterialTheme.typography.bodyLarge, color = Accent)
                         }
                     }
-                    items(suggestions, key = { "s-$it" }) { s ->
+                    items(suggestions, key = { "s-$it" }) { suggestion ->
                         Row(
-                            Modifier.fillMaxWidth().clickable { doSearch(s) }.padding(horizontal = horizontal, vertical = 10.dp),
+                            Modifier.fillMaxWidth().clickable { doSearch(suggestion) }.padding(horizontal = horizontal, vertical = 10.dp),
                             verticalAlignment = Alignment.CenterVertically,
                         ) {
                             Icon(Icons.Filled.Search, null, Modifier.size(20.dp), tint = Dim)
-                            Text(s, Modifier.padding(start = 12.dp), maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            Text(suggestion, Modifier.weight(1f).padding(start = 12.dp), maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            IconButton(onClick = { query = suggestion; focusRequester.requestFocus() }) {
+                                Icon(Icons.Filled.ArrowOutward, "Use suggestion", Modifier.size(16.dp), tint = Dim)
+                            }
                         }
                     }
                 }
@@ -736,7 +983,7 @@ fun SearchScreen(vm: PlayerVM) {
                                 Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(horizontal = horizontal),
                                 horizontalArrangement = Arrangement.spacedBy(8.dp),
                             ) {
-                                recent.forEach { q -> SearchChip(q) { doSearch(q) } }
+                                recent.forEach { q -> SearchChip(q, { doSearch(q) }, { forgetRecent(q) }) }
                             }
                         }
                     }
@@ -751,7 +998,7 @@ fun SearchScreen(vm: PlayerVM) {
                         }
                     }
                     item {
-                        val moods = if (browseExpanded) ExploreMoods else ExploreMoods.take(columns * 2)
+                        val moods = if (browseExpanded) browseCategories else browseCategories.take(columns * 2)
                         Column(
                             Modifier.fillMaxWidth().padding(horizontal = horizontal),
                             verticalArrangement = Arrangement.spacedBy(8.dp),

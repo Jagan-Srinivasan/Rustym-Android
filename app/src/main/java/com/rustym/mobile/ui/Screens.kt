@@ -21,7 +21,6 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.foundation.lazy.items
 import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.draw.blur
 import androidx.compose.foundation.layout.fillMaxSize
@@ -739,14 +738,16 @@ fun SearchScreen(vm: PlayerVM) {
         // Cancel the older request, so a slow search cannot overwrite a newer one.
         searchJob?.cancel()
         searchJob = scope.launch {
-            val r = withContext(Dispatchers.IO) {
-                // YouTube Music's All tab plus its Songs tab, both in the server's own order.
-                val all = runCatching { Ytm.searchAll(q) }
-                val songs = runCatching { Ytm.searchSongs(q, 40) }
-                if (all.isFailure && songs.isFailure) {
-                    throw all.exceptionOrNull() ?: IllegalStateException("network error")
+            val r = runCatching {
+                withContext(Dispatchers.IO) {
+                    // YouTube Music's All tab plus its Songs tab, both in the server's own order.
+                    val all = runCatching { Ytm.searchAll(q) }
+                    val songs = runCatching { Ytm.searchSongs(q, 40) }
+                    if (all.isFailure && songs.isFailure) {
+                        throw all.exceptionOrNull() ?: IllegalStateException("network error")
+                    }
+                    all.getOrNull() ?: SearchAll(songs = songs.getOrDefault(emptyList()))
                 }
-                all.getOrNull() ?: SearchAll(songs = songs.getOrDefault(emptyList()))
             }
             if (query.trim() != q) return@launch
             loading = false

@@ -235,7 +235,7 @@ object Ytm {
         if (title.isEmpty()) return null
         val bid = navBrowse(r)
         val pageType = (ptr(r, "navigationEndpoint", "browseEndpoint", "browseEndpointContextMusicConfig", "pageType") as? String)
-            ?: firstStr(r, "pageType").orEmpty()
+            ?: if (bid == null) firstStr(r, "pageType").orEmpty() else ""
         val vid = (ptr(r, "playlistItemData", "videoId") as? String) ?: firstStr(r, "videoId")
         val kind = forceKind ?: when {
             bid != null && bid.startsWith("UC") -> "Artist"
@@ -449,7 +449,8 @@ object Ytm {
                 if (seenSongs.add(track.id)) songs += track
                 return
             }
-            when (val c = cardFromRow(row) ?: return) {
+            val c = cardFromRow(row) ?: return
+            when (c.kind) {
                 "Album" -> if (seenAlbums.add(c.id)) albums += c
                 "Artist" -> if (seenArtists.add(c.id)) artists += c
                 "Playlist" -> if (seenPlaylists.add(c.id)) playlists += c

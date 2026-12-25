@@ -4,8 +4,10 @@ import android.content.Intent
 import android.net.Uri
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.Crossfade
 import androidx.compose.foundation.background
 import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.rememberInfiniteTransition
@@ -142,6 +144,7 @@ import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
@@ -150,13 +153,23 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.semantics.CustomAccessibilityAction
+import androidx.compose.ui.semantics.customActions
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
+import androidx.compose.ui.platform.LocalLayoutDirection
+import androidx.compose.ui.unit.LayoutDirection
+import androidx.compose.foundation.layout.BoxScope
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
+import kotlin.math.roundToInt
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
@@ -628,6 +641,115 @@ private fun TopSongRow(
     }
 }
 
+/** Swipe-to-queue wrapper adapted from Limusic. */
+@Composable
+internal fun SwipeToQueueBox(
+    enabled: Boolean,
+    onAddToQueue: (() -> Unit)?,
+    onPlayNext: (() -> Unit)?,
+    iconTint: Color,
+    modifier: Modifier = Modifier,
+    rowModifier: Modifier = Modifier,
+    content: @Composable (BoxScope.() -> Unit),
+) {
+    val coroutineScope = rememberCoroutineScope()
+    val density = LocalDensity.current
+    val maxOffset = with(density) { 130.dp.toPx() }
+    val currentOnAddToQueue by rememberUpdatedState(onAddToQueue)
+    val currentOnPlayNext by rememberUpdatedState(onPlayNext)
+    val isRtl = LocalLayoutDirection.current == LayoutDirection.Rtl
+    val offsetX = remember { Animatable(0f) }
+    var heightDp by remember { mutableStateOf(0.dp) }
+
+    Box(modifier = modifier) {
+        Crossfade(offsetX.value >= maxOffset / 2) { shouldShowAddToQueue ->
+            if (shouldShowAddToQueue) {
+                Box(
+                    modifier = Modifier
+                        .height(heightDp)
+                        .aspectRatio(1f)
+                        .padding(start = 15.dp)
+                        .align(Alignment.CenterStart),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Icon(
+                        tint = iconTint,
+                        imageVector = Icons.Filled.QueueMusic,
+                        contentDescription = "Add to queue",
+                    )
+                }
+            }
+        }
+        Crossfade(
+            offsetX.value <= -maxOffset / 2,
+            modifier = Modifier.align(Alignment.CenterEnd),
+        ) { shouldShowPlayNext ->
+            if (shouldShowPlayNext) {
+                Box(
+                    modifier = Modifier
+                        .height(heightDp)
+                        .aspectRatio(1f)
+                        .padding(end = 15.dp),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Icon(
+                        tint = iconTint,
+                        imageVector = Icons.Filled.SkipNext,
+                        contentDescription = "Play next",
+                    )
+                }
+            }
+        }
+        val swipeActions = if (!enabled) emptyList() else listOfNotNull(
+            onAddToQueue?.let { action ->
+                CustomAccessibilityAction("Add to queue") { action(); true }
+            },
+            onPlayNext?.let { action ->
+                CustomAccessibilityAction("Play next") { action(); true }
+            },
+        )
+        Box(
+            modifier = modifier
+                .offset { IntOffset(offsetX.value.roundToInt(), 0) }
+                .then(rowModifier)
+                .semantics { if (swipeActions.isNotEmpty()) customActions = swipeActions }
+                .pointerInput(enabled, onAddToQueue != null, onPlayNext != null, isRtl) {
+                    val canAddToQueue = onAddToQueue != null
+                    val canPlayNext = onPlayNext != null
+                    if (enabled && (canAddToQueue || canPlayNext)) {
+                        detectHorizontalDragGestures(
+                            onHorizontalDrag = { change, dragAmount ->
+                                val towardsEnd = if (isRtl) -dragAmount else dragAmount
+                                val next = offsetX.value + towardsEnd
+                                if ((next > 0 && canAddToQueue) || (next < 0 && canPlayNext)) {
+                                    change.consume()
+                                    coroutineScope.launch {
+                                        offsetX.snapTo((offsetX.value + towardsEnd).coerceIn(-maxOffset, maxOffset))
+                                    }
+                                }
+                            },
+                            onDragEnd = {
+                                if (offsetX.value >= maxOffset) {
+                                    currentOnAddToQueue?.invoke()
+                                } else if (offsetX.value <= -maxOffset) {
+                                    currentOnPlayNext?.invoke()
+                                }
+                                coroutineScope.launch { offsetX.animateTo(0f) }
+                            },
+                            onDragCancel = {
+                                coroutineScope.launch { offsetX.animateTo(0f) }
+                            },
+                        )
+                    }
+                }
+                .onGloballyPositioned { coordinates ->
+                    with(density) { heightDp = coordinates.size.height.toDp() }
+                },
+            content = content,
+        )
+    }
+}
+
 /** Animated bars shown on the thumbnail of the currently playing song. */
 @Composable
 private fun PlayingBars(modifier: Modifier = Modifier) {
@@ -656,67 +778,74 @@ private fun SearchSongRow(
     selected: Boolean = false,
     onLongClick: (() -> Unit)? = null,
 ) {
-    Row(
-        Modifier
-            .fillMaxWidth()
+    SwipeToQueueBox(
+        enabled = !isCurrent && !selected,
+        onAddToQueue = onQueue,
+        onPlayNext = onPlayNext,
+        iconTint = Dim,
+        modifier = Modifier.fillMaxWidth(),
+        rowModifier = Modifier
             .clip(RoundedCornerShape(10.dp))
             .background(if (isCurrent) Accent.copy(alpha = 0.10f) else if (selected) Accent.copy(alpha = 0.16f) else Color.Transparent)
-            .combinedClickable(onClick = onClick, onLongClick = onLongClick)
-            .padding(horizontal = 12.dp, vertical = 6.dp),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(12.dp),
+            .combinedClickable(onClick = onClick, onLongClick = onLongClick),
     ) {
-        Box(Modifier.size(44.dp)) {
-            Art(t.thumb, 44.dp, corner = 10.dp, thumbPx = 144)
-            if (isCurrent) {
-                Box(Modifier.fillMaxSize().background(Color.Black.copy(alpha = 0.35f), RoundedCornerShape(10.dp)))
-                PlayingBars(Modifier.align(Alignment.Center))
+        Row(
+            Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            Box(Modifier.size(44.dp)) {
+                Art(t.thumb, 44.dp, corner = 10.dp, thumbPx = 144)
+                if (isCurrent) {
+                    Box(Modifier.fillMaxSize().background(Color.Black.copy(alpha = 0.35f), RoundedCornerShape(10.dp)))
+                    PlayingBars(Modifier.align(Alignment.Center))
+                }
             }
-        }
-        Column(Modifier.weight(1f)) {
-            Text(
-                t.title,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-                style = MaterialTheme.typography.bodyMedium,
-                color = if (isCurrent) Accent else MaterialTheme.colorScheme.onSurface,
-                modifier = Modifier.basicMarquee(
-                    iterations = Int.MAX_VALUE,
-                    animationMode = MarqueeAnimationMode.Immediately,
-                ).focusable(),
-            )
-            Text(
-                t.artist,
-                color = Dim,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-                style = MaterialTheme.typography.bodySmall,
-                modifier = Modifier.basicMarquee(
-                    iterations = Int.MAX_VALUE,
-                    animationMode = MarqueeAnimationMode.Immediately,
-                ).focusable(),
-            )
-        }
-        if (t.durationSec > 0) {
-            Text(fmtTime(t.durationSec * 1000), color = Dim, style = MaterialTheme.typography.bodySmall)
-        }
-        if (onPlayNext != null) {
-            IconButton(onClick = onPlayNext, modifier = Modifier.size(32.dp)) {
-                Icon(Icons.Filled.SkipNext, "Play next", Modifier.size(18.dp), tint = Dim)
+            Column(Modifier.weight(1f)) {
+                Text(
+                    t.title,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = if (isCurrent) Accent else MaterialTheme.colorScheme.onSurface,
+                    modifier = Modifier.basicMarquee(
+                        iterations = Int.MAX_VALUE,
+                        animationMode = MarqueeAnimationMode.Immediately,
+                    ).focusable(),
+                )
+                Text(
+                    t.artist,
+                    color = Dim,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    style = MaterialTheme.typography.bodySmall,
+                    modifier = Modifier.basicMarquee(
+                        iterations = Int.MAX_VALUE,
+                        animationMode = MarqueeAnimationMode.Immediately,
+                    ).focusable(),
+                )
             }
-        }
-        if (onQueue != null) {
-            IconButton(onClick = onQueue, modifier = Modifier.size(32.dp)) {
-                Icon(Icons.Filled.PlaylistAdd, "Add to queue", Modifier.size(18.dp), tint = Dim)
+            if (t.durationSec > 0) {
+                Text(fmtTime(t.durationSec * 1000), color = Dim, style = MaterialTheme.typography.bodySmall)
             }
-        }
-        IconButton(onClick = onFav, modifier = Modifier.size(32.dp)) {
-            Icon(
-                if (isFav) Icons.Filled.Favorite else Icons.Filled.FavoriteBorder,
-                if (isFav) "Remove from favourites" else "Add to favourites",
-                Modifier.size(18.dp),
-                tint = if (isFav) Accent else Dim,
-            )
+            if (onPlayNext != null) {
+                IconButton(onClick = onPlayNext, modifier = Modifier.size(32.dp)) {
+                    Icon(Icons.Filled.SkipNext, "Play next", Modifier.size(18.dp), tint = Dim)
+                }
+            }
+            if (onQueue != null) {
+                IconButton(onClick = onQueue, modifier = Modifier.size(32.dp)) {
+                    Icon(Icons.Filled.PlaylistAdd, "Add to queue", Modifier.size(18.dp), tint = Dim)
+                }
+            }
+            IconButton(onClick = onFav, modifier = Modifier.size(32.dp)) {
+                Icon(
+                    if (isFav) Icons.Filled.Favorite else Icons.Filled.FavoriteBorder,
+                    if (isFav) "Remove from favourites" else "Add to favourites",
+                    Modifier.size(18.dp),
+                    tint = if (isFav) Accent else Dim,
+                )
+            }
         }
     }
 }

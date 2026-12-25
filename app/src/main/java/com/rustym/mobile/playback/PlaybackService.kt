@@ -527,7 +527,7 @@ class PlaybackService : MediaSessionService() {
         val track = runCatching { player.currentMediaItem?.toTrack() }.getOrNull()
         val playing = runCatching { player.isPlaying }.getOrDefault(false)
         val positionMs = runCatching { player.currentPosition }.getOrDefault(0L)
-        val liked = track != null && runCatching { library.isFavorite(track.id) }.getOrDefault(false)
+        val liked = track != null && runCatching { library.favorites().any { it.id == track.id } }.getOrDefault(false)
         val lyric = track?.let { currentLyricForWidget(it, positionMs) } ?: ""
         val source = track?.let { currentLyricSourceForWidget(it) } ?: ""
         serviceScope.launch {
@@ -555,8 +555,8 @@ class PlaybackService : MediaSessionService() {
     }
 
     private fun syncedLyricLines(text: String): List<Pair<Long, String>> {
-        val offset = Regex("(?im)^\[offset:([+-]?\d+)]").find(text)?.groupValues?.get(1)?.toLongOrNull() ?: 0L
-        val timestamp = Regex("\[(\d{1,2}):(\d{2})(?:[.:](\d{1,3}))?]")
+        val offset = Regex("""(?im)^\[offset:([+-]?\d+)]""").find(text)?.groupValues?.get(1)?.toLongOrNull() ?: 0L
+        val timestamp = Regex("""\[(\d{1,2}):(\d{2})(?:[.:](\d{1,3}))?]""")
         return text.lineSequence().flatMap { line ->
             val matches = timestamp.findAll(line).toList()
             if (matches.isEmpty()) return@flatMap emptySequence()
@@ -571,7 +571,7 @@ class PlaybackService : MediaSessionService() {
     }
 
     private fun plainLyrics(text: String): String = text.lines().mapNotNull { line ->
-        if (line.trim().startsWith("[")) Regex("^\[[^\]]+]\s*").replace(line, "").takeIf { it.isNotBlank() }
+        if (line.trim().startsWith("[")) Regex("""^\[[^\]]+]\s*""").replace(line, "").takeIf { it.isNotBlank() }
         else line.takeIf { it.isNotBlank() }
     }.joinToString("\n")
 
@@ -703,7 +703,7 @@ class PlaybackService : MediaSessionService() {
                     if (track.isLocal) {
                         library.toggleFavorite(track)
                     } else {
-                        val likedNow = library.isFavorite(track.id)
+                        val likedNow = library.favorites().any { it.id == track.id }
                         library.toggleFavorite(track)
                         if (Auth.loggedIn) {
                             serviceScope.launch {

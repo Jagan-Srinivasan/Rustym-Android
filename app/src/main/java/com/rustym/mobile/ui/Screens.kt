@@ -865,6 +865,7 @@ private fun TopSearchResultCard(
     card: SearchCard,
     songs: List<Track> = emptyList(),
     onClick: (SearchCard) -> Unit,
+    onPlay: ((SearchCard) -> Unit)? = null,
     onPlaySong: (Track) -> Unit = {},
     onPlayNextSong: (Track) -> Unit = {},
     onQueueSong: (Track) -> Unit = {},
@@ -892,7 +893,7 @@ private fun TopSearchResultCard(
                     }
                 }
                 FilledIconButton(
-                    onClick = { onClick(card) },
+                    onClick = { (onPlay ?: onClick)(card) },
                     modifier = Modifier.size(40.dp),
                     colors = androidx.compose.material3.IconButtonDefaults.filledIconButtonColors(
                         containerColor = Accent, contentColor = OnAccent,
@@ -1500,11 +1501,19 @@ fun SearchScreen(vm: PlayerVM) {
                                     Box(Modifier.fillMaxSize(), Alignment.Center) { EmptyNote("Nothing found for \"$query\".") }
                                 } else LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(bottom = 16.dp)) {
                                     val top = bundle.top
-                                    if (top != null) item {
+                                    if (top != null && (top.kind == "Song" || top.kind == "Album" || top.kind == "Artist")) item {
                                         TopSearchResultCard(
                                             top,
                                             songs = bundle.topSongs.take(3),
                                             onClick = { onCardClick(it) },
+                                            onPlay = { c ->
+                                                when (c.kind) {
+                                                    "Song" -> vm.playOne(c.asTrack)
+                                                    "Album" -> vm.openPlaylist(c.asPlaylist)
+                                                    "Artist" -> doSearch(c.title)
+                                                    else -> onCardClick(c)
+                                                }
+                                            },
                                             onPlaySong = { vm.playOne(it) },
                                             onPlayNextSong = { vm.playNext(it) },
                                             onQueueSong = { vm.addToQueue(it) },

@@ -324,7 +324,8 @@ object Ytm {
     private fun searchResponse(query: String, params: String?): JSONObject {
         val extra = JSONObject().put("query", query)
         if (params != null) extra.put("params", params)
-        return call("search", extra, limusic = true)
+        // Search always runs signed out (same request as before sign-in), even when the app is signed in.
+        return call("search", extra, limusic = true, signIn = false)
     }
 
     private fun LmSongItem.toTrack() = Track(
@@ -381,7 +382,7 @@ object Ytm {
     fun searchPlaylists(query: String, limit: Int = 6): List<PlaylistHint> {
         val q = query.trim()
         if (q.isEmpty()) return emptyList()
-        val resp = call("search", JSONObject().put("query", q).put("params", PLAYLIST_FILTER_PARAMS))
+        val resp = call("search", JSONObject().put("query", q).put("params", PLAYLIST_FILTER_PARAMS), signIn = false)
         val out = ArrayList<PlaylistHint>()
         fun addCard(r: JSONObject) {
             val b = navBrowse(r) ?: return
@@ -426,7 +427,7 @@ object Ytm {
     /** Live search suggestions from YouTube Music (music/get_search_suggestions). */
     fun searchSuggestions(input: String): List<String> {
         if (input.isBlank()) return emptyList()
-        val json = call("music/get_search_suggestions", JSONObject().put("input", input.trim()))
+        val json = call("music/get_search_suggestions", JSONObject().put("input", input.trim()), signIn = false)
         val out = ArrayList<String>()
         val contents = json.optJSONArray("contents") ?: return out
         for (i in 0 until contents.length()) {
@@ -529,7 +530,7 @@ object Ytm {
     /** YouTube Music's real moods & genres categories for the Search explore grid. */
     @Throws(IOException::class)
     fun moodCategories(): List<SearchCard> {
-        val resp = call("browse", JSONObject().put("browseId", "FEmusic_moods_and_genres"))
+        val resp = call("browse", JSONObject().put("browseId", "FEmusic_moods_and_genres"), signIn = false)
         val out = ArrayList<SearchCard>()
         val seen = HashSet<String>()
         for (any in findAll(resp, "musicNavigationButtonRenderer")) {

@@ -8,6 +8,7 @@ import android.graphics.drawable.ColorDrawable
 import androidx.compose.material3.ColorScheme
 import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Typography
 import androidx.compose.material3.darkColorScheme
 import androidx.compose.material3.dynamicDarkColorScheme
 import androidx.compose.material3.dynamicLightColorScheme
@@ -27,8 +28,11 @@ import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalView
+import androidx.compose.ui.text.font.Font
+import androidx.compose.ui.text.font.FontFamily
 import androidx.core.graphics.ColorUtils
 import androidx.core.view.WindowCompat
+import com.rustym.mobile.R
 
 /** One complete colour set. Every screen reads its colours from the active Palette. */
 @Immutable
@@ -124,7 +128,12 @@ object ThemeStore {
     private const val GLASS_KEY = "glass"
     private const val DYNAMIC_KEY = "dynamic_colors"
     private const val ARTWORK_KEY = "artwork_tint"
+    private const val VIOLET_HEART_FONT_KEY = "violet_heart_font"
     private var prefs: SharedPreferences? = null
+
+    val violetHeartFontFamily = FontFamily(Font(R.font.violet_heart))
+    const val VIOLET_HEART_FONT_NAME = "Violet Heart"
+    const val VIOLET_HEART_FONT_CREATOR = "Chariesa"
 
     var palette by mutableStateOf(MidnightPalette)
         private set
@@ -137,6 +146,9 @@ object ThemeStore {
         private set
     /** Colour the app from the song's cover art. Off = use the picked accent colour. */
     var artworkTint by mutableStateOf(true)
+        private set
+    /** Optional app font theme copied from the user's installed "Violet Heart" theme. */
+    var violetHeartFont by mutableStateOf(false)
         private set
     private var basePalette: Palette = MidnightPalette
 
@@ -156,6 +168,7 @@ object ThemeStore {
         glassEffects = p.getBoolean(GLASS_KEY, true)
         useDynamicColors = p.getBoolean(DYNAMIC_KEY, false)
         artworkTint = p.getBoolean(ARTWORK_KEY, true)
+        violetHeartFont = p.getBoolean(VIOLET_HEART_FONT_KEY, false)
         palette = basePalette.withSafeAccent(accent)
     }
 
@@ -189,6 +202,12 @@ object ThemeStore {
     fun updateDynamicColors(enabled: Boolean) {
         useDynamicColors = enabled
         prefs?.edit()?.putBoolean(DYNAMIC_KEY, enabled)?.apply()
+    }
+
+    /** Use the bundled Violet Heart font across the app UI. */
+    fun updateVioletHeartFont(enabled: Boolean) {
+        violetHeartFont = enabled
+        prefs?.edit()?.putBoolean(VIOLET_HEART_FONT_KEY, enabled)?.apply()
     }
 
     /** Colours the whole app from the last played song: accent + tinted background/surfaces.
@@ -257,6 +276,24 @@ private fun Palette.toScheme(): ColorScheme {
     )
 }
 
+private fun Typography.withFontFamily(fontFamily: FontFamily): Typography = copy(
+    displayLarge = displayLarge.copy(fontFamily = fontFamily),
+    displayMedium = displayMedium.copy(fontFamily = fontFamily),
+    displaySmall = displaySmall.copy(fontFamily = fontFamily),
+    headlineLarge = headlineLarge.copy(fontFamily = fontFamily),
+    headlineMedium = headlineMedium.copy(fontFamily = fontFamily),
+    headlineSmall = headlineSmall.copy(fontFamily = fontFamily),
+    titleLarge = titleLarge.copy(fontFamily = fontFamily),
+    titleMedium = titleMedium.copy(fontFamily = fontFamily),
+    titleSmall = titleSmall.copy(fontFamily = fontFamily),
+    bodyLarge = bodyLarge.copy(fontFamily = fontFamily),
+    bodyMedium = bodyMedium.copy(fontFamily = fontFamily),
+    bodySmall = bodySmall.copy(fontFamily = fontFamily),
+    labelLarge = labelLarge.copy(fontFamily = fontFamily),
+    labelMedium = labelMedium.copy(fontFamily = fontFamily),
+    labelSmall = labelSmall.copy(fontFamily = fontFamily),
+)
+
 @Composable
 fun RustymTheme(content: @Composable () -> Unit) {
     val context = LocalContext.current
@@ -289,7 +326,11 @@ fun RustymTheme(content: @Composable () -> Unit) {
         }
     }
     val scheme = remember(p) { p.toScheme() }
-    MaterialTheme(colorScheme = scheme) {
+    val typography = remember(ThemeStore.violetHeartFont) {
+        val baseType = Typography()
+        if (ThemeStore.violetHeartFont) baseType.withFontFamily(ThemeStore.violetHeartFontFamily) else baseType
+    }
+    MaterialTheme(colorScheme = scheme, typography = typography) {
         // Without this, any Text drawn outside a Scaffold/Surface falls back to black.
         CompositionLocalProvider(
             LocalPalette provides p,

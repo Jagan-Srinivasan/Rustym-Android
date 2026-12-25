@@ -2052,6 +2052,17 @@ fun SettingsScreen(vm: PlayerVM, onLogin: () -> Unit) {
                     { ThemeStore.updateDynamicColors(it) },
                     enabled = android.os.Build.VERSION.SDK_INT >= 31,
                 )
+                SettingsSwitchRow(
+                    "Violet Heart font",
+                    "Use the Violet Heart font theme in Rustym (font by ${ThemeStore.VIOLET_HEART_FONT_CREATOR})",
+                    ThemeStore.violetHeartFont,
+                    ThemeStore::updateVioletHeartFont,
+                )
+                Text(
+                    "Font: ${ThemeStore.VIOLET_HEART_FONT_NAME} · Creator: ${ThemeStore.VIOLET_HEART_FONT_CREATOR}",
+                    color = Dim,
+                    style = MaterialTheme.typography.bodySmall,
+                )
             }
         }
 

@@ -432,17 +432,32 @@ object Ytm {
         var top: SearchCard? = null
         var topSongs = emptyList<Track>()
         if (card != null) {
-            val head = findAll(card, "musicCardShelfHeaderBasicRenderer").firstOrNull() as? JSONObject ?: card
-            val title = runsText(head.optJSONObject("title")).ifEmpty { runsText(card.optJSONObject("title")) }
-            val sub = runsText(head.optJSONObject("subtitle")).ifEmpty { runsText(card.optJSONObject("subtitle")) }
-            val thumb = thumbOf(head).ifEmpty { thumbOf(card) }
-            val bid = navBrowse(head) ?: navBrowse(card)
-            val vid = firstStr(head, "videoId") ?: firstStr(card, "videoId")
+            val head = findAll(card, "musicCardShelfHeaderBasicRenderer").firstOrNull() as? JSONObject
+            val titleNode = head ?: card
+            val title = runsText(titleNode.optJSONObject("title")).ifEmpty { runsText(card.optJSONObject("title")) }
+            val sub = runsText(titleNode.optJSONObject("subtitle")).ifEmpty { runsText(card.optJSONObject("subtitle")) }
+            val thumb = thumbOf(titleNode).ifEmpty { thumbOf(card) }
+            // Use only the card's own navigation endpoint. Searching the whole card node
+            // can pick a videoId or browseId from one of the related rows below it.
+            fun cardNav(n: JSONObject?): JSONObject? {
+                val t = n?.optJSONObject("title")
+                val runs = t?.optJSONArray("runs")
+                val firstNav = runs?.optJSONObject(0)?.optJSONObject("navigationEndpoint")
+                if (firstNav != null) return firstNav
+                n?.optJSONObject("onTap")?.let { return it }
+                n?.optJSONObject("navigationEndpoint")?.let { return it }
+                return null
+            }
+            val nav = cardNav(titleNode) ?: cardNav(card)
+            val vid = (ptr(nav, "watchEndpoint", "videoId") as? String)
+            val bid = (ptr(nav, "browseEndpoint", "browseId") as? String) ?: navBrowse(titleNode) ?: navBrowse(card)
+            val pageType = (ptr(nav, "browseEndpointContextSupportedConfigs", "musicConfig", "pageType") as? String)
+                ?: firstStr(titleNode, "pageType")
+                ?: firstStr(card, "pageType")
             val kind = when {
                 vid != null -> "Song"
                 bid != null && bid.startsWith("UC") -> "Artist"
-                firstStr(head, "pageType").orEmpty().contains("ALBUM") ||
-                    firstStr(card, "pageType").orEmpty().contains("ALBUM") -> "Album"
+                pageType.orEmpty().contains("ALBUM", ignoreCase = true) -> "Album"
                 bid != null -> "Playlist"
                 else -> ""
             }

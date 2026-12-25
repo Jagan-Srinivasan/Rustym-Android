@@ -1,39 +1,38 @@
-# Rustym v1.1.6 🎵
+# Rustym v1.1.7 🎵
 
-**Search now works like the Limusic app, with a clean new Search page.**
-
----
-
-## 🔎 Search: same results, same order
-
-- **Same as Limusic:** Rustym sends the same search requests as Limusic and reads the replies the same way. The same query gives the same songs in the same order in both apps.
-- **Signed out search:** Search always sends requests as a guest. Signing in no longer changes or reshuffles your search results.
-- **Search tabs:** All, Songs, Videos, Albums, Artists, Playlists and Podcasts each have their own filter.
-- **Top result card:** The All tab shows a top result card with a blurred artwork background. It shows the right type, cover, title and subtitle.
-- **Songs under the top result:** The top result card lists its songs with the album art, play-next, add-to-queue and favourite buttons.
-- **Live suggestions:** Typing shows YouTube Music's live suggestions, with matching songs, artists, albums and text hints.
-- **Song rows:** Rows show the playing indicator for the current song, album art, title, artist and duration. A swipe adds the song to the queue, and a long press starts selection.
-- **Recent searches:** Your recent searches are saved and shown as chips. Tap a chip to search again, or tap the small cross to forget one.
+**Search text no longer clips, the Search page has a cleaner layout, and auto-update is on by default.**
 
 ---
 
-## ✨ New Search page design
+## 🔎 Search bar fix
 
-- **Compact search bar:** A smaller search bar with tighter spacing at the top.
-- **Recent searches:** A clean row that scrolls sideways.
-- **Browse:** Compact category cards with a thumbnail or accent icon and a short label. The list opens with "See all" and no longer covers Trending now.
-- **Trending now:** Tight rows with aligned thumbnails, titles, "artist • time" lines and queue and favourite buttons.
-- **Even spacing:** Every section uses the same header spacing.
-- **Scrolling:** One smooth list for the page. The last item stays above the mini-player and bottom bar on all screen sizes.
+- **No more clipped text:** The search field had a fixed height, so letters were cut at the top and bottom. The field now grows to fit its text on every font, font size and display scale.
+- **Aligned input:** Text, cursor, placeholder and search icon now sit in one centred row.
+- **Focused border:** The field shows a soft accent outline while you type.
+- **Long queries:** Long search text scrolls sideways inside the field. It does not get cut off.
+- **Empty and typing states:** The changing placeholder works in the empty state, and the clear button shows while you type.
+- **Same actions:** Back, clear and keyboard Search work as before.
 
 ---
 
-## 🎨 More in this release
+## ✨ Cleaner Search page
 
-- **Violet Heart font:** A new font theme. You can turn it on in Settings.
-- **8D audio:** Smoother and more natural 8D audio.
-- **Lyrics home widget:** A new home screen widget that shows the song lyrics.
-- **Update fix:** The app no longer shows a false "update interrupted" message after a successful update.
+- **Browse cards:** New compact category tiles with a soft accent icon box or cover art, one-line label, rounded corners and a subtle border.
+- **Responsive grid:** Browse shows 2 columns on phones, 3 columns on large phones and small tablets, and 4 columns on wide screens.
+- **See all:** Browse shows two rows at first. The "See all" button opens the full list, and "Show less" closes it.
+- **Recent searches:** The chips have better size, spacing and icon alignment.
+- **Trending now:** Rows use the same compact style, with aligned cover, title, "artist • time" line and action icons.
+- **Consistent headers:** Clear, See all and Show less share one style. All section headers use the same spacing.
+- **Even edges:** Search song rows line up with the section headers and the search bar.
+- **Same look:** The dark theme, accent colour, fonts, mini-player and bottom navigation did not change.
+
+---
+
+## ⚙️ Auto-update on by default
+
+- **New installs:** Auto-update is now on from the first launch. Rustym checks, downloads and installs new versions in the background.
+- **Saved choice kept:** If you turned auto-update off before, Rustym keeps it off. You can change it any time in Settings → App updates.
+- **Install permission:** Android still asks for "Install unknown apps" once. Rustym shows a button for this in Settings when it is needed.
 
 ---
 
@@ -44,4 +43,4 @@
 
 ---
 
-**Full changelog:** https://github.com/Jagan-Srinivasan/Rustym-Android/compare/v1.1.5...v1.1.6
+**Full changelog:** https://github.com/Jagan-Srinivasan/Rustym-Android/compare/v1.1.6...v1.1.7

@@ -587,7 +587,7 @@ object Ytm {
             val title = runsText(r.optJSONObject("buttonText")).ifEmpty { runsText(r.optJSONObject("title")) }
             val params = ptr(r, "clickCommand", "browseEndpoint", "params") as? String ?: continue
             if (title.isEmpty() || !seen.add(title)) continue
-            out += SearchCard("Mood", params, title)
+            out += SearchCard("Mood", params, title, "", thumbOf(r))
         }
         if (out.isEmpty()) {
             for (any in findAll(resp, "musicTwoRowItemRenderer")) {
@@ -595,7 +595,7 @@ object Ytm {
                 val title = runsText(r.optJSONObject("title"))
                 val params = ptr(r, "navigationEndpoint", "browseEndpoint", "params") as? String ?: continue
                 if (title.isEmpty() || !seen.add(title)) continue
-                out += SearchCard("Mood", params, title)
+                out += SearchCard("Mood", params, title, "", thumbOf(r))
             }
         }
         return out

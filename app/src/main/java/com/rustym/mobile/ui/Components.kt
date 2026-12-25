@@ -66,11 +66,17 @@ fun TrackRow(
     onQueue: (() -> Unit)? = null,
     onPlayNext: (() -> Unit)? = null,
     onRemove: (() -> Unit)? = null,
+    selected: Boolean = false,
+    onLongClick: (() -> Unit)? = null,
 ) {
     ListItem(
-        modifier = Modifier.clickable(onClick = onClick),
+        modifier = Modifier.clickable(onClick = onClick, onLongClick = onLongClick),
         colors = ListItemDefaults.colors(
-            containerColor = if (isCurrent) Accent.copy(alpha = 0.10f) else Color.Transparent,
+            containerColor = when {
+                isCurrent -> Accent.copy(alpha = 0.10f)
+                selected -> Accent.copy(alpha = 0.16f)
+                else -> Color.Transparent
+            },
             headlineColor = if (isCurrent) Accent else MaterialTheme.colorScheme.onSurface,
             supportingColor = Dim,
         ),

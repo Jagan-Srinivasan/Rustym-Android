@@ -143,12 +143,9 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.focus.FocusManager
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
-import androidx.compose.foundation.focus.focusObserver
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextAlign
@@ -830,11 +827,9 @@ fun SearchScreen(vm: PlayerVM) {
     var suggestionItems by remember { mutableStateOf<List<SearchCard>>(emptyList()) }
     var searchJob by remember { mutableStateOf<Job?>(null) }
     val scope = rememberCoroutineScope()
-    val focus: FocusManager = LocalFocusManager.current
     val focusRequester = remember { FocusRequester() }
     val keyboard = LocalSoftwareKeyboardController.current
     var placeholderIndex by remember { mutableIntStateOf(0) }
-    var isFocused by remember { mutableStateOf(false) }
     val selectedIds = remember { mutableStateMapOf<String, Boolean>() }
     var browseCards by remember { mutableStateOf<List<SearchCard>>(emptyList()) }
     var browseExpanded by remember { mutableStateOf(false) }
@@ -889,7 +884,6 @@ fun SearchScreen(vm: PlayerVM) {
 
     fun dismissSearch() {
         keyboard?.hide()
-        focus.clearFocus()
         if (query.trim() != submittedQuery) {
             allResult = null
             cardResults = emptyList()
@@ -954,7 +948,6 @@ fun SearchScreen(vm: PlayerVM) {
         query = q
         submittedQuery = q
         keyboard?.hide()
-        focus.clearFocus()
         loading = true
         error = null
         suggestions = emptyList()
@@ -1027,15 +1020,15 @@ fun SearchScreen(vm: PlayerVM) {
     }
 
     // Live YouTube Music suggestions (queries + suggested entities) while typing.
-    LaunchedEffect(query, isFocused, loading) {
+    LaunchedEffect(query, loading) {
         val q = query.trim()
-        if (!isFocused || loading || q.isEmpty()) {
+        if (loading || q.isEmpty()) {
             suggestions = emptyList()
             suggestionItems = emptyList()
             return@LaunchedEffect
         }
         delay(280)
-        if (q != query.trim() || !isFocused || loading) return@LaunchedEffect
+        if (q != query.trim() || loading) return@LaunchedEffect
         val r = withContext(Dispatchers.IO) { runCatching { Ytm.searchSuggestionsRich(q) } }
         if (q != query.trim() || !isFocused || loading) return@LaunchedEffect
         r.onSuccess { suggestions = it.queries; suggestionItems = it.items }
@@ -1085,8 +1078,7 @@ fun SearchScreen(vm: PlayerVM) {
                 value = query,
                 onValueChange = { onQueryChange(it) },
                 modifier = Modifier.fillMaxWidth().padding(horizontal = horizontal, vertical = 10.dp).height(48.dp)
-                    .focusRequester(focusRequester)
-                    .focusObserver { isFocused = it },
+                    .focusRequester(focusRequester),
                 placeholder = {
                     AnimatedContent(
                         targetState = SearchPlaceholders[placeholderIndex],
@@ -1180,6 +1172,7 @@ fun SearchScreen(vm: PlayerVM) {
                                     tab == SearchTabArtists -> "Artists"
                                     tab == SearchTabPlaylists -> "Playlists"
                                     tab == SearchTabPodcasts -> "Podcasts"
+                                    else -> ""
                                 }
                                 SearchTabChip(label, tab, tab == searchType) { selectTab(tab) }
                             }

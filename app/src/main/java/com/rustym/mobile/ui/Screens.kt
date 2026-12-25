@@ -981,6 +981,7 @@ private fun SearchShelf(
 private fun SuggestItemRow(
     card: SearchCard,
     isFav: Boolean,
+    isCurrent: Boolean,
     onClick: () -> Unit,
     onFav: () -> Unit,
     onQueue: ((Track) -> Unit)? = null,
@@ -993,7 +994,13 @@ private fun SuggestItemRow(
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(12.dp),
     ) {
-        Art(card.thumb, 40.dp, corner = if (card.kind == "Artist") 20.dp else 4.dp, thumbPx = 120)
+        Box(Modifier.size(40.dp)) {
+            Art(card.thumb, 40.dp, corner = if (card.kind == "Artist") 20.dp else 4.dp, thumbPx = 120)
+            if (playable && isCurrent) {
+                Box(Modifier.fillMaxSize().background(Color.Black.copy(alpha = 0.35f), RoundedCornerShape(if (card.kind == "Artist") 20.dp else 4.dp)))
+                PlayingBars(Modifier.align(Alignment.Center).size(18.dp))
+            }
+        }
         Column(Modifier.weight(1f)) {
             Text(
                 card.title,
@@ -1400,6 +1407,7 @@ fun SearchScreen(vm: PlayerVM) {
                             SuggestItemRow(
                                 card,
                                 isFav = if (playable) vm.isFavorite(card.asTrack.id) else false,
+                                isCurrent = if (playable) vm.current?.id == card.asTrack.id else false,
                                 onClick = { onCardClick(card) },
                                 onFav = { if (playable) vm.toggleFavorite(card.asTrack) },
                                 onQueue = if (playable) { { vm.addToQueue(card.asTrack) } } else null,

@@ -5,8 +5,12 @@ import org.junit.Assert.assertNull
 import org.junit.Test
 
 class QueueRulesTest {
-    private fun track(id: String, autoplay: Boolean = false, queued: Boolean = false) =
-        Track(id, "Song $id", "Artist", "", 180, autoplay = autoplay, queued = queued)
+    private fun track(
+        id: String,
+        autoplay: Boolean = false,
+        queued: Boolean = false,
+        suggested: Boolean = false,
+    ) = Track(id, "Song $id", "Artist", "", 180, autoplay = autoplay, queued = queued, suggested = suggested)
 
     @Test fun nextIndexWrapsOnlyWithRepeatAll() {
         assertEquals(1, QueueRules.nextIndex(3, 0, repeatAll = false))

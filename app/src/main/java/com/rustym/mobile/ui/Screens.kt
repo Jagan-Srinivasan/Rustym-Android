@@ -1030,7 +1030,7 @@ fun SearchScreen(vm: PlayerVM) {
         delay(280)
         if (q != query.trim() || loading) return@LaunchedEffect
         val r = withContext(Dispatchers.IO) { runCatching { Ytm.searchSuggestionsRich(q) } }
-        if (q != query.trim() || !isFocused || loading) return@LaunchedEffect
+        if (q != query.trim() || loading) return@LaunchedEffect
         r.onSuccess { suggestions = it.queries; suggestionItems = it.items }
     }
 

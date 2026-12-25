@@ -564,24 +564,24 @@ private fun BrowseTile(
     Surface(
         onClick = onClick,
         modifier = modifier.height(height),
-        shape = RoundedCornerShape(14.dp),
+        shape = RoundedCornerShape(12.dp),
         color = Surface2,
     ) {
         Column(Modifier.fillMaxSize()) {
             if (thumb.isNotEmpty()) {
-                Art(thumb, 96.dp, modifier = Modifier.fillMaxWidth(), thumbPx = 240)
+                Art(thumb, 72.dp, modifier = Modifier.fillMaxWidth(), thumbPx = 200)
             } else {
                 Box(
                     Modifier.fillMaxWidth().weight(1f),
                     contentAlignment = Alignment.Center,
                 ) {
-                    Icon(icon, null, Modifier.size(20.dp), tint = Accent)
+                    Icon(icon, null, Modifier.size(18.dp), tint = Accent)
                 }
             }
             Text(
                 label,
-                Modifier.padding(horizontal = 10.dp, vertical = if (thumb.isNotEmpty()) 8.dp else 4.dp),
-                style = MaterialTheme.typography.labelMedium,
+                Modifier.padding(horizontal = 8.dp, vertical = 6.dp),
+                style = MaterialTheme.typography.labelSmall,
                 maxLines = 2,
                 overflow = TextOverflow.Ellipsis,
             )
@@ -1671,20 +1671,21 @@ fun SearchScreen(vm: PlayerVM) {
                         val cards = if (browseExpanded) browseCards else browseCards.take(4)
                         val cols = if (wide) 4 else 2
                         val rows = (cards.size + cols - 1) / cols
-                        val gridHeight = (rows * (if (wide) 150 else 132)).dp
+                        val tileHeight = if (wide) 104.dp else 96.dp
+                        val gridHeight = (rows * (tileHeight.value.toInt() + 6)).dp
                         if (cards.isNotEmpty()) {
                             LazyVerticalGrid(
                                 columns = GridCells.Fixed(cols),
                                 modifier = Modifier.fillMaxWidth().padding(horizontal = horizontal).height(gridHeight),
-                                verticalArrangement = Arrangement.spacedBy(8.dp),
-                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                verticalArrangement = Arrangement.spacedBy(6.dp),
+                                horizontalArrangement = Arrangement.spacedBy(6.dp),
                                 userScrollEnabled = false,
                             ) {
                                 gridItemsIndexed(cards, key = { i, c -> "${c.id}-${c.title}-$i" }) { index, card ->
                                     BrowseTile(
                                         label = card.title,
                                         icon = BrowseIcons[index % BrowseIcons.size],
-                                        height = if (wide) 142.dp else 124.dp,
+                                        height = tileHeight,
                                         thumb = card.thumb,
                                         onClick = { doSearch(card.title) },
                                         modifier = Modifier.fillMaxWidth(),

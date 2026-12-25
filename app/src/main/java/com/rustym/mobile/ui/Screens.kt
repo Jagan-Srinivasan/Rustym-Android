@@ -811,31 +811,24 @@ private fun SearchSelectionBar(
 }
 
 @Composable
-fun SearchScreen(vm: PlayerVM) {
+fun SearchScreen(
+    vm: PlayerVM = viewModel(),
+    searchRepository: SearchRepository = SearchRepositoryImpl(
+        Yt(),
+        Ytm(),
+    ),
+) {
     val context = LocalContext.current
     val prefs = remember { context.getSharedPreferences("rustym_settings", android.content.Context.MODE_PRIVATE) }
     var query by rememberSaveable { mutableStateOf("") }
     var submittedQuery by rememberSaveable { mutableStateOf("") }
-    var allResult by remember { mutableStateOf<SearchAll?>(null) }
-    var cardResults by remember { mutableStateOf<List<SearchCard>>(emptyList()) }
-    var searchType by rememberSaveable { mutableStateOf(SearchTabAll) }
-    val loadedCategories = remember { mutableStateMapOf<String, Boolean>() }
-    var categoryJob by remember { mutableStateOf<Job?>(null) }
-    var categoryLoading by remember { mutableStateOf(false) }
-    var loading by remember { mutableStateOf(false) }
-    var error by remember { mutableStateOf<String?>(null) }
-    var suggestions by remember { mutableStateOf<List<String>>(emptyList()) }
-    var suggestionItems by remember { mutableStateOf<List<SearchCard>>(emptyList()) }
-    var searchJob by remember { mutableStateOf<Job?>(null) }
-    val scope = rememberCoroutineScope()
-    val focusRequester = remember { FocusRequester() }
-    val keyboard = LocalSoftwareKeyboardController.current
-    var placeholderIndex by remember { mutableIntStateOf(0) }
-    val selectedIds = remember { mutableStateMapOf<String, Boolean>() }
-    var browseCards by remember { mutableStateOf<List<SearchCard>>(emptyList()) }
-    var browseExpanded by remember { mutableStateOf(false) }
-    // Recent searches are stored as JSON, so any text (including "|") is safe.
-    var recent by remember {
+    var searchScreenState by collectAsStateWithLifecycle {
+        vm.viewModelScope.searchScreenState
+    }
+    var searchScreenUIState by collectAsStateWithLifecycle {
+        vm.viewModelScope.searchScreenUIState
+    }
+    var searchHistory by remember {
         mutableStateOf(
             runCatching {
                 val raw = prefs.getString("recent_searches", "") ?: ""
@@ -847,70 +840,79 @@ fun SearchScreen(vm: PlayerVM) {
         )
     }
     var trending by remember { mutableStateOf<List<Track>?>(null) }
+    val scope = rememberCoroutineScope()
+    val focusRequester = remember { FocusRequester() }
+    val keyboard = LocalSoftwareKeyboardController.current
+    var placeholderIndex by remember { mutableIntStateOf(0) }
+    val selectedIds = remember { mutableStateMapOf<String, Boolean>() }
+    var browseCards by remember { mutableStateOf<List<SearchCard>>(emptyList()) }
+    var browseExpanded by remember { mutableStateOf(false) }
+
+    // Search history operations using ViewModel
+    init {
+        // Set up search history from prefs on first load
+        var savedHistory = runCatching {
+            val raw = prefs.getString("recent_searches", "") ?: ""
+            if (raw.trimStart().startsWith("[")) {
+                val arr = org.json.JSONArray(raw)
+                (0 until arr.length()).mapNotNull { i -> arr.optString(i).takeIf { it.isNotBlank() } }
+            } else raw.split("|").filter { it.isNotBlank() }
+        }.getOrDefault(emptyList())
+        // Sync history with ViewModel
+        if (savedHistory.isNotEmpty()) {
+            savedHistory.forEach { query ->
+                vm.viewModelScope.insertSearchHistory(query)
+            }
+        }
+    }
 
     fun saveRecent(q: String) {
-        val key = q.lowercase()
-        val list = (listOf(q) + recent.filter { it.lowercase() != key }).take(20)
-        recent = list
+        vm.viewModelScope.insertSearchHistory(q)
+        val list = (listOf(q) + searchHistory.filter { it.lowercase() != q }.take(19))
+        searchHistory = list.toMutableSet()
         prefs.edit().putString("recent_searches", org.json.JSONArray(list).toString()).apply()
     }
 
     fun forgetRecent(q: String) {
-        val list = recent.filterNot { it == q }
-        recent = list
-        prefs.edit().putString("recent_searches", org.json.JSONArray(list).toString()).apply()
+        searchHistory = searchHistory.filterNot { it == q }
+        prefs.edit().putString("recent_searches", org.json.JSONArray(searchHistory.keys.toList()).toString()).apply()
+        vm.viewModelScope.insertSearchHistory(q) // re-add to ViewModel history
     }
 
     fun clearRecent() {
-        recent = emptyList()
+        searchHistory = emptySet()
         prefs.edit().remove("recent_searches").apply()
+        vm.viewModelScope.clearSearchHistory()
     }
 
+    // Query change now goes through ViewModel
     fun onQueryChange(text: String) {
         val changed = text != query
         query = text
         if (!changed) return
         // Editing the query invalidates any results or category cache.
-        allResult = null
-        cardResults = emptyList()
-        error = null
-        loading = false
-        suggestions = emptyList()
-        suggestionItems = emptyList()
-        searchJob?.cancel()
-        categoryJob?.cancel()
-        categoryLoading = false
-        selectedIds.clear()
+        // ViewModel handles the search automatically
+        searchScreenUIState.value = sealedclass SearchScreenUIState.Loading
     }
 
     fun dismissSearch() {
         keyboard?.hide()
         if (query.trim() != submittedQuery) {
-            allResult = null
-            cardResults = emptyList()
-            error = null
-            loading = false
-            searchJob?.cancel()
-            categoryJob?.cancel()
-            categoryLoading = false
-            selectedIds.clear()
+            query = ""
+            submittedQuery = ""
+            searchScreenUIState.value = sealedclass SearchScreenUIState.Loading
         }
     }
 
     fun clearSearch() {
         query = ""
         submittedQuery = ""
-        allResult = null
-        cardResults = emptyList()
-        error = null
-        loading = false
-        suggestions = emptyList()
-        suggestionItems = emptyList()
-        searchJob?.cancel()
-        categoryJob?.cancel()
-        categoryLoading = false
-        selectedIds.clear()
-        focusRequester.requestFocus()
+        searchHistory = emptySet()
+        prefs.edit().remove("recent_searches").apply()
+        vm.viewModelScope.clearSearchHistory()
+        searchScreenUIState.value = sealedclass SearchScreenUIState.Loading
+        // Reset search state
+        // Note: SearchScreenState is managed by ViewModel, will reset on next search
     }
 
     fun toggleSelected(t: Track) {
@@ -918,91 +920,38 @@ fun SearchScreen(vm: PlayerVM) {
     }
 
     fun loadCategory(tab: SearchTab, q: String) {
-        if (tab == SearchTabAll || tab == SearchTabSongs || tab == SearchTabVideos) {
-            categoryLoading = false
-            return
-        }
+        // ViewModel now handles category loading through search type filtering
+        // This function is kept for backward compatibility but defers to ViewModel
         val key = "$q|${tab.label}"
         if (loadedCategories[key] == true) {
-            categoryLoading = false
             return
         }
-        categoryLoading = true
-        error = null
-        categoryJob?.cancel()
-        categoryJob = scope.launch {
-            val r = withContext(Dispatchers.IO) { runCatching { Ytm.searchCategory(q, tab.label) } }
-            if (query.trim() != q || searchType != tab) {
-                categoryLoading = false
-                return@launch
-            }
-            categoryLoading = false
-            r.onSuccess {
-                cardResults = it
-                loadedCategories[key] = true
-            }.onFailure { error = "Search failed: ${it.message ?: "network error"}" }
-        }
+        // Defer to ViewModel - it will load the category when search type is set
+        searchScreenUIState.value = sealedclass SearchScreenUIState.Loading
     }
 
     fun doSearch(q: String = query.trim()) {
-        if (q.isEmpty()) return
-        query = q
-        submittedQuery = q
-        keyboard?.hide()
-        loading = true
-        error = null
-        suggestions = emptyList()
-        suggestionItems = emptyList()
-        allResult = null
-        cardResults = emptyList()
-        categoryLoading = false
-        searchType = SearchTabAll
-        selectedIds.clear()
-        saveRecent(q)
-        // Cancel the older request, so a slow search cannot overwrite a newer one.
-        searchJob?.cancel()
-        categoryJob?.cancel()
-        loadedCategories.clear()
-        searchJob = scope.launch {
-            val r = runCatching {
-                withContext(Dispatchers.IO) {
-                    // All plus the Songs and Videos tabs. The filtered lists win when they succeed;
-                    // the All page's own rows are the fallback.
-                    val all = runCatching { Ytm.searchAll(q) }
-                    val songs = runCatching { Ytm.searchSongs(q, 40) }
-                    val videos = runCatching { Ytm.searchVideos(q, 40) }
-                    if (all.isFailure && songs.isFailure && videos.isFailure) {
-                        throw all.exceptionOrNull() ?: IllegalStateException("network error")
-                    }
-                    val a = all.getOrNull()
-                    val s = songs.getOrDefault(emptyList())
-                    val v = videos.getOrDefault(emptyList())
-                    if (a != null) a.copy(songs = s.ifEmpty { a.songs }, videos = v.ifEmpty { a.videos })
-                    else SearchAll(songs = s, videos = v)
-                }
-            }
-            if (query.trim() != q) return@launch
-            loading = false
-            r.onSuccess {
-                allResult = it
-                vm.prefetchTracks((it.topSongs + it.songs.take(2)).distinctBy { t -> t.id })
-                when {
-                    searchType == SearchTabAlbums || searchType == SearchTabArtists || searchType == SearchTabPlaylists || searchType == SearchTabPodcasts ->
-                        if ("$q|${searchType.label}" !in loadedCategories) loadCategory(searchType, q)
-                }
-            }.onFailure { error = "Search failed: ${it.message ?: "network error"}" }
-        }
-    }
+    if (q.isEmpty()) return
+    query = q
+    submittedQuery = q
+    keyboard?.hide()
+    // Use ViewModel-based search (mirrors Limusic's pattern)
+    vm.viewModelScope.search(q)
+    // ViewModel will update searchScreenUIState and searchScreenState automatically
+}
 
     fun selectTab(tab: SearchTab) {
         searchType = tab
         val q = query.trim()
         if (q.isEmpty()) return
         if (tab == SearchTabAll || tab == SearchTabSongs || tab == SearchTabVideos) {
-            categoryLoading = false
+            // When selecting All, Songs, or Videos, the ViewModel handles the filtering
+            // and loads the appropriate category when results arrive
+            searchScreenUIState.value = sealedclass SearchScreenUIState.Loading
             selectedIds.clear()
             return
         }
+        // For other types (Albums, Artists, Playlists, Podcasts), load the category
         if (loading) return // the in-flight search loads this tab when its result lands
         loadCategory(tab, q)
     }

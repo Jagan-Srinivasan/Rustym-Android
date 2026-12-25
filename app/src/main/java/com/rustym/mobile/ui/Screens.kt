@@ -619,7 +619,13 @@ private fun TopSongRow(
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(8.dp),
     ) {
-        Art(t.thumb, 36.dp, corner = 6.dp, thumbPx = 120)
+        Box(Modifier.size(36.dp)) {
+            Art(t.thumb, 36.dp, corner = 6.dp, thumbPx = 120)
+            if (isCurrent) {
+                Box(Modifier.fillMaxSize().background(Color.Black.copy(alpha = 0.35f), RoundedCornerShape(6.dp)))
+                PlayingBars(Modifier.align(Alignment.Center).size(16.dp))
+            }
+        }
         Column(Modifier.weight(1f)) {
             Text(t.title, maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.bodyMedium, color = if (isCurrent) Accent else MaterialTheme.colorScheme.onSurface, modifier = Modifier.basicMarquee(iterations = Int.MAX_VALUE, animationMode = MarqueeAnimationMode.Immediately).focusable())
             Text(t.artist, color = Dim, maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.bodySmall, modifier = Modifier.basicMarquee(iterations = Int.MAX_VALUE, animationMode = MarqueeAnimationMode.Immediately).focusable())

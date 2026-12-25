@@ -6,6 +6,7 @@ import android.os.Build
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.Crossfade
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.Animatable
@@ -71,6 +72,7 @@ import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.gestures.detectVerticalDragGestures
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
@@ -81,6 +83,9 @@ import androidx.compose.foundation.lazy.grid.rememberLazyGridState
 import androidx.compose.foundation.lazy.grid.items as gridItems
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsFocusedAsState
+import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
@@ -523,7 +528,7 @@ private fun SearchSectionHeader(
     action: (@Composable () -> Unit)? = null,
 ) {
     Row(
-        modifier = modifier.fillMaxWidth().padding(top = 16.dp, bottom = 8.dp),
+        modifier = modifier.fillMaxWidth().heightIn(min = 32.dp).padding(top = 14.dp, bottom = 6.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Box(Modifier.size(6.dp).background(Accent, CircleShape))
@@ -540,22 +545,114 @@ private fun SearchSectionHeader(
     }
 }
 
+/** Text action used on search section headers (See all, Clear, Show less). */
+@Composable
+private fun SearchHeaderAction(text: String, color: Color = Accent, onClick: () -> Unit) {
+    TextButton(
+        onClick = onClick,
+        contentPadding = PaddingValues(horizontal = 8.dp, vertical = 0.dp),
+        modifier = Modifier.height(30.dp),
+    ) { Text(text, color = color, style = MaterialTheme.typography.labelLarge) }
+}
+
+/** Search input with intrinsic height, so text, cursor and placeholder never clip. */
+@Composable
+private fun SearchInputField(
+    value: String,
+    onValueChange: (String) -> Unit,
+    placeholder: String,
+    panelOpen: Boolean,
+    horizontal: Dp,
+    focusRequester: FocusRequester,
+    onBack: () -> Unit,
+    onClear: () -> Unit,
+    onSubmit: () -> Unit,
+) {
+    val interaction = remember { MutableInteractionSource() }
+    val focused by interaction.collectIsFocusedAsState()
+    val shape = RoundedCornerShape(24.dp)
+    val textStyle = MaterialTheme.typography.bodyLarge.copy(color = MaterialTheme.colorScheme.onSurface)
+    Surface(
+        modifier = Modifier.fillMaxWidth().padding(horizontal = horizontal, vertical = 8.dp).heightIn(min = 48.dp),
+        shape = shape,
+        color = Surface2,
+        border = BorderStroke(1.dp, if (focused) Accent else Color.Transparent),
+    ) {
+        BasicTextField(
+            value = value,
+            onValueChange = onValueChange,
+            modifier = Modifier.fillMaxWidth().focusRequester(focusRequester),
+            singleLine = true,
+            textStyle = textStyle,
+            cursorBrush = SolidColor(Accent),
+            keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
+            keyboardActions = KeyboardActions(onSearch = { onSubmit() }),
+            interactionSource = interaction,
+            decorationBox = { innerTextField ->
+                Row(
+                    Modifier.fillMaxWidth().heightIn(min = 48.dp)
+                        .padding(start = 6.dp, end = if (value.isNotEmpty()) 2.dp else 12.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    if (panelOpen) {
+                        IconButton(onClick = onBack, modifier = Modifier.size(38.dp)) {
+                            Icon(Icons.Filled.ArrowBack, null, Modifier.size(20.dp), tint = Dim)
+                        }
+                    } else {
+                        Box(Modifier.size(38.dp), Alignment.Center) {
+                            Icon(Icons.Filled.Search, null, Modifier.size(20.dp), tint = if (value.isNotEmpty()) Accent else Dim)
+                        }
+                    }
+                    Box(
+                        Modifier.weight(1f).padding(start = 4.dp),
+                        contentAlignment = Alignment.CenterStart,
+                    ) {
+                        if (value.isEmpty()) {
+                            AnimatedContent(targetState = placeholder, contentKey = { it }, label = "placeholder") { label ->
+                                Text(
+                                    label,
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    color = Dim,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                            }
+                        }
+                        innerTextField()
+                    }
+                    if (value.isNotEmpty()) {
+                        IconButton(onClick = onClear, modifier = Modifier.size(38.dp)) {
+                            Icon(Icons.Filled.Clear, "Clear", Modifier.size(18.dp), tint = Dim)
+                        }
+                    }
+                }
+            },
+        )
+    }
+}
+
 @Composable
 private fun SearchChip(text: String, onClick: () -> Unit, onForget: (() -> Unit)? = null) {
     Surface(
         onClick = onClick,
-        shape = RoundedCornerShape(16.dp),
+        shape = RoundedCornerShape(18.dp),
         color = Surface2,
     ) {
         Row(
-            Modifier.height(32.dp).padding(start = 10.dp, end = if (onForget != null) 2.dp else 10.dp),
+            Modifier.height(34.dp).padding(start = 10.dp, end = if (onForget != null) 2.dp else 10.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(6.dp),
         ) {
             Icon(Icons.Filled.History, null, Modifier.size(14.dp), tint = Dim)
-            Text(text, Modifier.widthIn(max = 160.dp), style = MaterialTheme.typography.labelMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Text(
+                text,
+                Modifier.widthIn(max = 150.dp),
+                style = MaterialTheme.typography.labelMedium,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
             if (onForget != null) {
-                IconButton(onClick = onForget, modifier = Modifier.size(24.dp)) {
+                IconButton(onClick = onForget, modifier = Modifier.size(26.dp)) {
                     Icon(Icons.Filled.Clear, "Forget", Modifier.size(12.dp), tint = Dim)
                 }
             }
@@ -573,20 +670,21 @@ private fun BrowseTile(
 ) {
     Surface(
         onClick = onClick,
-        modifier = modifier.height(56.dp),
-        shape = RoundedCornerShape(12.dp),
+        modifier = modifier.height(60.dp),
+        shape = RoundedCornerShape(16.dp),
         color = Surface2,
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.onSurface.copy(alpha = 0.06f)),
     ) {
         Row(
-            Modifier.fillMaxSize().padding(start = 8.dp, end = 10.dp),
+            Modifier.fillMaxSize().padding(horizontal = 9.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(10.dp),
         ) {
             if (thumb.isNotEmpty()) {
-                Art(thumb, 40.dp, corner = 10.dp, thumbPx = 160)
+                Art(thumb, 42.dp, corner = 12.dp, thumbPx = 160)
             } else {
                 Box(
-                    Modifier.size(40.dp).background(Accent.copy(alpha = 0.14f), RoundedCornerShape(10.dp)),
+                    Modifier.size(42.dp).background(Accent.copy(alpha = 0.13f), RoundedCornerShape(12.dp)),
                     contentAlignment = Alignment.Center,
                 ) {
                     Icon(icon, null, Modifier.size(20.dp), tint = Accent)
@@ -595,9 +693,9 @@ private fun BrowseTile(
             Text(
                 label,
                 Modifier.weight(1f),
-                style = MaterialTheme.typography.labelMedium,
+                style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.SemiBold),
                 color = MaterialTheme.colorScheme.onSurface,
-                maxLines = 2,
+                maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
             )
         }
@@ -873,7 +971,7 @@ private fun SearchSongRow(
             .combinedClickable(onClick = onClick, onLongClick = onLongClick),
     ) {
         Row(
-            Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
+            Modifier.padding(horizontal = 16.dp, vertical = 5.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(12.dp),
         ) {
@@ -1104,10 +1202,7 @@ private fun SearchVideoShelf(
     onSeeAll: () -> Unit,
 ) {
     SearchSectionHeader(title, Modifier.padding(horizontal = 16.dp)) {
-        TextButton(
-            onClick = onSeeAll,
-            contentPadding = PaddingValues(horizontal = 8.dp, vertical = 0.dp),
-        ) { Text("See all", color = Accent, style = MaterialTheme.typography.labelLarge) }
+        SearchHeaderAction("See all", onClick = onSeeAll)
     }
     LazyRow(
         Modifier.fillMaxWidth(),
@@ -1161,10 +1256,7 @@ private fun SearchShelf(
     onSeeAll: () -> Unit,
 ) {
     SearchSectionHeader(title, Modifier.padding(horizontal = 16.dp)) {
-        TextButton(
-            onClick = onSeeAll,
-            contentPadding = PaddingValues(horizontal = 8.dp, vertical = 0.dp),
-        ) { Text("See all", color = Accent, style = MaterialTheme.typography.labelLarge) }
+        SearchHeaderAction("See all", onClick = onSeeAll)
     }
     LazyRow(
         Modifier.fillMaxWidth(),
@@ -1458,48 +1550,26 @@ fun SearchScreen(vm: PlayerVM, searchVm: SearchViewModel = viewModel()) {
 
     BoxWithConstraints(Modifier.fillMaxSize()) {
         val wide = maxWidth >= 600.dp
+        val browseCols = when {
+            maxWidth >= 840.dp -> 4
+            maxWidth >= 600.dp -> 3
+            else -> 2
+        }
         val horizontal = if (wide) 24.dp else 16.dp
 
         Column(Modifier.fillMaxSize().background(Bg)) {
             val panelOpen = query.isNotBlank() && query != submittedQuery
             val showResults = submittedQuery.isNotBlank() && !panelOpen
-            OutlinedTextField(
+            SearchInputField(
                 value = query,
                 onValueChange = { onQueryChange(it) },
-                modifier = Modifier.fillMaxWidth().padding(horizontal = horizontal, vertical = 8.dp).height(48.dp)
-                    .focusRequester(focusRequester),
-                placeholder = {
-                    AnimatedContent(
-                        targetState = SearchPlaceholders[placeholderIndex],
-                        contentKey = { it },
-                    ) { label ->
-                        Text(label, style = MaterialTheme.typography.bodyMedium)
-                    }
-                },
-                leadingIcon = {
-                    if (panelOpen) {
-                        IconButton(onClick = { dismissSearch() }) {
-                            Icon(Icons.Filled.ArrowBack, null, Modifier.size(20.dp), tint = Dim)
-                        }
-                    } else {
-                        Icon(Icons.Filled.Search, null, Modifier.size(20.dp), tint = if (query.isNotBlank()) Accent else Dim)
-                    }
-                },
-                trailingIcon = {
-                    if (query.isNotEmpty()) IconButton(onClick = { clearSearch() }) { Icon(Icons.Filled.Clear, "Clear", Modifier.size(20.dp)) }
-                },
-                singleLine = true,
-                textStyle = MaterialTheme.typography.bodyLarge,
-                keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
-                keyboardActions = KeyboardActions(onSearch = { doSearch() }),
-                shape = RoundedCornerShape(24.dp),
-                colors = OutlinedTextFieldDefaults.colors(
-                    focusedBorderColor = Accent,
-                    unfocusedBorderColor = Surface2,
-                    cursorColor = Accent,
-                    focusedContainerColor = Surface2,
-                    unfocusedContainerColor = Surface2,
-                ),
+                placeholder = SearchPlaceholders[placeholderIndex],
+                panelOpen = panelOpen,
+                horizontal = horizontal,
+                focusRequester = focusRequester,
+                onBack = { dismissSearch() },
+                onClear = { clearSearch() },
+                onSubmit = { doSearch() },
             )
             if (isLoading && showResults) LinearProgressIndicator(Modifier.fillMaxWidth().height(3.dp), color = Accent)
 
@@ -1614,10 +1684,7 @@ fun SearchScreen(vm: PlayerVM, searchVm: SearchViewModel = viewModel()) {
                                     if (allSongs.isNotEmpty()) {
                                         item {
                                             SearchSectionHeader("Songs", Modifier.padding(horizontal = horizontal)) {
-                                                TextButton(
-                                                    onClick = { selectTab(SearchType.SONGS) },
-                                                    contentPadding = PaddingValues(horizontal = 8.dp, vertical = 0.dp),
-                                                ) { Text("See all", color = Accent, style = MaterialTheme.typography.labelLarge) }
+                                                SearchHeaderAction("See all") { selectTab(SearchType.SONGS) }
                                             }
                                         }
                                         itemsIndexed(allSongs, key = { i, t -> "all-song-$i-${t.id}" }) { i, t ->
@@ -1745,11 +1812,7 @@ fun SearchScreen(vm: PlayerVM, searchVm: SearchViewModel = viewModel()) {
                     if (recent.isNotEmpty()) {
                         item(key = "recent-header") {
                             SearchSectionHeader("Recent searches", Modifier.padding(horizontal = horizontal)) {
-                                TextButton(
-                                    onClick = { clearRecent() },
-                                    contentPadding = PaddingValues(horizontal = 8.dp, vertical = 0.dp),
-                                    modifier = Modifier.height(32.dp),
-                                ) { Text("Clear", color = Dim, style = MaterialTheme.typography.labelLarge) }
+                                SearchHeaderAction("Clear", color = Dim, onClick = { clearRecent() })
                             }
                         }
                         item(key = "recent-row") {
@@ -1766,30 +1829,24 @@ fun SearchScreen(vm: PlayerVM, searchVm: SearchViewModel = viewModel()) {
                     }
                     item(key = "browse-header") {
                         SearchSectionHeader("Browse", Modifier.padding(horizontal = horizontal)) {
-                            if (browseCards.size > (if (wide) 8 else 6)) {
-                                TextButton(
-                                    onClick = { browseExpanded = !browseExpanded },
-                                    contentPadding = PaddingValues(horizontal = 8.dp, vertical = 0.dp),
-                                    modifier = Modifier.height(32.dp),
-                                ) {
-                                    Text(if (browseExpanded) "Show less" else "See all", color = Accent, style = MaterialTheme.typography.labelLarge)
-                                }
+                            if (browseCards.size > browseCols * 2) {
+                                SearchHeaderAction(if (browseExpanded) "Show less" else "See all") { browseExpanded = !browseExpanded }
                             }
                         }
                     }
                     item(key = "browse-grid") {
-                        val cols = if (wide) 4 else 2
-                        val limit = if (wide) 8 else 6
+                        val cols = browseCols
+                        val limit = browseCols * 2
                         val cards = if (browseExpanded) browseCards else browseCards.take(limit)
                         if (cards.isNotEmpty()) {
                             Column(
                                 Modifier.fillMaxWidth().padding(horizontal = horizontal),
-                                verticalArrangement = Arrangement.spacedBy(8.dp),
+                                verticalArrangement = Arrangement.spacedBy(10.dp),
                             ) {
                                 cards.chunked(cols).forEachIndexed { rowIndex, rowCards ->
                                     Row(
                                         Modifier.fillMaxWidth(),
-                                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                        horizontalArrangement = Arrangement.spacedBy(10.dp),
                                     ) {
                                         rowCards.forEachIndexed { colIndex, card ->
                                             val index = rowIndex * cols + colIndex

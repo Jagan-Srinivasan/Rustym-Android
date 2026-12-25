@@ -1424,7 +1424,7 @@ private fun LibTabCard(label: String, icon: ImageVector, sub: String, selected: 
 fun LibraryScreen(vm: PlayerVM) {
     var tabIndex by rememberSaveable { mutableIntStateOf(0) }
     val entries = LibTab.entries
-    val tab = entries[tabIndex.coerceIn(0, entries.lastIndex)]
+    val tab = entries[tabIndex.coerceIn(0, entries.size - 1)]
     var pendingDelete by remember { mutableStateOf<String?>(null) }
 
     LaunchedEffect(tab, vm.account) {

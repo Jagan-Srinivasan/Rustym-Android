@@ -120,18 +120,17 @@ object Yt {
         return info.relatedItems.filterIsInstance<StreamInfoItem>().mapNotNull(::toTrack)
     }
 
-    /** Songs from YouTube Music; falls back to normal YouTube videos if the music filter finds nothing. */
+    /** Songs from YouTube Music in YouTube Music's order; falls back to NewPipe if unavailable. */
     fun search(query: String): List<Track> {
         init()
         val q = query.trim()
         if (q.isEmpty()) return emptyList()
-        // Fast path: InnerTube songs search, ranked by relevance.
+        // Fast path: YouTube Music's Songs tab results, unchanged.
         val fast = runCatching { Ytm.searchSongs(q) }.getOrDefault(emptyList())
-        if (fast.isNotEmpty()) return fast.distinctBy { it.id }
+        if (fast.isNotEmpty()) return fast
         val songs = runCatching { newPipeSearchWith(q, YoutubeSearchQueryHandlerFactory.MUSIC_SONGS) }.getOrDefault(emptyList())
-        if (songs.isNotEmpty()) return SearchRank.rank(q, songs)
-        val videos = newPipeSearchWith(q, YoutubeSearchQueryHandlerFactory.VIDEOS).filter { it.durationSec in 30..900 }
-        return SearchRank.rank(q, videos)
+        if (songs.isNotEmpty()) return songs
+        return newPipeSearchWith(q, YoutubeSearchQueryHandlerFactory.VIDEOS).filter { it.durationSec in 30..900 }
     }
 
     /** Search with an explicit NewPipe filter (songs, playlists, etc.). */

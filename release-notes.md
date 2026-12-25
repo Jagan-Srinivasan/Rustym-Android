@@ -1,18 +1,14 @@
 # Rustym v1.1.5 🎵
 
-**Search now ranks results like YouTube Music.**
+**Search now shows YouTube Music's own results.**
 
 ---
 
-## 🔎 Better search results
+## 🔎 YouTube Music search results
 
-- **Songs filter for everyone:** signed-in search now uses the same "Songs" filter as YouTube Music instead of the unfiltered mixed search.
-- **Relevance ranking:** results are scored by how well the title and artist match what you typed. Exact song and artist matches come first.
-- **Cleaner results:** karaoke, reaction, nightcore, sped-up, slowed, loop, ringtone and teaser copies move down the list.
-- **No duplicate uploads:** the same song by the same artist appears once - the best match stays.
-- **Noise removed:** very short clips and long hour-loop videos are hidden from song results.
-- **Accent and punctuation safe:** "beyonce" finds "Beyoncé", and extra symbols do not hurt the match.
-- **More choices:** search fetches a second page of results on vague or new queries.
+- **Songs filter for everyone:** search uses the same "Songs" filter as YouTube Music's Songs tab, for both signed-in and guest users.
+- **Exact YouTube Music order:** results come straight from YouTube Music with no local re-ranking, hiding or reordering.
+- **More choices:** search fetches another page when needed.
 
 ---
 

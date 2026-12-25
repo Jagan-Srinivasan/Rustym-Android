@@ -500,9 +500,13 @@ fun SearchScreen(vm: PlayerVM) {
         searchJob?.cancel()
         searchJob = scope.launch {
             val r = withContext(Dispatchers.IO) {
-                // One ranked songs search for both signed-in and guest users, like YouTube Music's
-                // Songs tab. The signed-in cookies are used automatically when they are present.
-                runCatching { Yt.search(q) }
+                // Exact YouTube Music Songs-tab results in YouTube Music's order.
+                runCatching {
+                    val primary = runCatching {
+                        if (vm.account != null) Ytm.search(q) else Yt.search(q)
+                    }.getOrNull()
+                    if (!primary.isNullOrEmpty()) primary else Yt.search(q)
+                }
             }
             if (query.trim() != q) return@launch
             loading = false

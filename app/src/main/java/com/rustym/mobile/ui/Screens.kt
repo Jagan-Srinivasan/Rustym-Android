@@ -612,6 +612,7 @@ private fun TopSongRow(
     isFav: Boolean,
     onClick: () -> Unit,
     onFav: () -> Unit,
+    onPlayNext: () -> Unit,
     onQueue: () -> Unit,
 ) {
     Row(
@@ -632,6 +633,9 @@ private fun TopSongRow(
         }
         if (t.durationSec > 0) {
             Text(fmtTime(t.durationSec * 1000), color = Dim, style = MaterialTheme.typography.bodySmall)
+        }
+        IconButton(onClick = onPlayNext, modifier = Modifier.size(32.dp)) {
+            Icon(Icons.Filled.SkipNext, "Play next", Modifier.size(18.dp), tint = Dim)
         }
         IconButton(onClick = onQueue, modifier = Modifier.size(32.dp)) {
             Icon(Icons.Filled.PlaylistAdd, "Add to queue", Modifier.size(18.dp), tint = Dim)
@@ -862,6 +866,7 @@ private fun TopSearchResultCard(
     songs: List<Track> = emptyList(),
     onClick: (SearchCard) -> Unit,
     onPlaySong: (Track) -> Unit = {},
+    onPlayNextSong: (Track) -> Unit = {},
     onQueueSong: (Track) -> Unit = {},
     onFavSong: (Track) -> Unit = {},
     isFavSong: (Track) -> Boolean = { false },
@@ -906,6 +911,7 @@ private fun TopSearchResultCard(
                             isFav = isFavSong(t),
                             onClick = { onPlaySong(t) },
                             onFav = { onFavSong(t) },
+                            onPlayNext = { onPlayNextSong(t) },
                             onQueue = { onQueueSong(t) },
                         )
                     }
@@ -1500,6 +1506,7 @@ fun SearchScreen(vm: PlayerVM) {
                                             songs = bundle.topSongs.take(3),
                                             onClick = { onCardClick(it) },
                                             onPlaySong = { vm.playOne(it) },
+                                            onPlayNextSong = { vm.playNext(it) },
                                             onQueueSong = { vm.addToQueue(it) },
                                             onFavSong = { vm.toggleFavorite(it) },
                                             isFavSong = { t -> vm.isFavorite(t.id) },

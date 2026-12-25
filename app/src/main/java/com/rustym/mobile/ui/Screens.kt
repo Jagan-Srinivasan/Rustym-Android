@@ -595,6 +595,7 @@ private fun SearchTabChip(label: String, tab: SearchTab, selected: Boolean, onCl
 @Composable
 private fun TopSongRow(
     t: Track,
+    isCurrent: Boolean,
     isFav: Boolean,
     onClick: () -> Unit,
     onFav: () -> Unit,
@@ -607,7 +608,7 @@ private fun TopSongRow(
     ) {
         Art(t.thumb, 36.dp, corner = 6.dp, thumbPx = 120)
         Column(Modifier.weight(1f)) {
-            Text(t.title, maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.bodyMedium, modifier = Modifier.basicMarquee(iterations = Int.MAX_VALUE, animationMode = MarqueeAnimationMode.Immediately).focusable())
+            Text(t.title, maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.bodyMedium, color = if (isCurrent) Accent else MaterialTheme.colorScheme.onSurface, modifier = Modifier.basicMarquee(iterations = Int.MAX_VALUE, animationMode = MarqueeAnimationMode.Immediately).focusable())
             Text(t.artist, color = Dim, maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.bodySmall, modifier = Modifier.basicMarquee(iterations = Int.MAX_VALUE, animationMode = MarqueeAnimationMode.Immediately).focusable())
         }
         if (t.durationSec > 0) {
@@ -729,6 +730,7 @@ private fun TopSearchResultCard(
     onQueueSong: (Track) -> Unit = {},
     onFavSong: (Track) -> Unit = {},
     isFavSong: (Track) -> Boolean = { false },
+    isCurrentSong: (Track) -> Boolean = { false },
 ) {
     Surface(
         modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 6.dp).clickable { onClick(card) },
@@ -765,6 +767,7 @@ private fun TopSearchResultCard(
                     songs.forEach { t ->
                         TopSongRow(
                             t,
+                            isCurrent = isCurrentSong(t),
                             isFav = isFavSong(t),
                             onClick = { onPlaySong(t) },
                             onFav = { onFavSong(t) },
@@ -1354,6 +1357,7 @@ fun SearchScreen(vm: PlayerVM) {
                                             onQueueSong = { vm.addToQueue(it) },
                                             onFavSong = { vm.toggleFavorite(it) },
                                             isFavSong = { t -> vm.isFavorite(t.id) },
+                                            isCurrentSong = { t -> vm.current?.id == t.id },
                                         )
                                     }
                                     if (bundle.songs.isNotEmpty()) {

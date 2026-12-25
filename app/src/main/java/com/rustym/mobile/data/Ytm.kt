@@ -300,6 +300,7 @@ object Ytm {
     private const val ALBUM_FILTER_PARAMS = "EgWKAQIYAWoKEAkQChAFEAMQBA=="
     private const val ARTIST_FILTER_PARAMS = "EgWKAQIgAWoKEAkQChAFEAMQBA=="
     private const val COMMUNITY_PLAYLIST_FILTER_PARAMS = "EgeKAQQoAEABagoQAxAEEAoQCRAF"
+    private const val PODCAST_FILTER_PARAMS = "EgWKAQJQAWoIEBAQERADEBU%3D%3D"
 
     /** Songs-only search through InnerTube (same filter and order as YouTube Music's Songs tab). */
     @Throws(IOException::class)
@@ -307,6 +308,36 @@ object Ytm {
         val q = query.trim()
         if (q.isEmpty()) return emptyList()
         val resp = call("search", JSONObject().put("query", q).put("params", SONG_FILTER_PARAMS))
+        val out = ArrayList<Track>()
+        val seen = HashSet<String>()
+        fun addTracks(rows: List<Track>) {
+            for (t in rows) {
+                if (t.id.isBlank() || !seen.add(t.id)) continue
+                out += t
+                if (out.size >= limit) return
+            }
+        }
+        addTracks(tracksIn(resp))
+        // Fetch another page only when YouTube Music did not fill the requested limit.
+        var cur = resp
+        for (page in 0 until 2) {
+            if (out.size >= limit) break
+            val tok = nextToken(cur) ?: break
+            val more = runCatching { call("search", JSONObject().put("continuation", tok)) }.getOrNull() ?: break
+            val fresh = tracksIn(more)
+            if (fresh.isEmpty()) break
+            addTracks(fresh)
+            cur = more
+        }
+        return out
+    }
+
+    /** Videos-only search through InnerTube (same filter and order as YouTube Music's Videos tab). */
+    @Throws(IOException::class)
+    fun searchVideos(query: String, limit: Int = 40): List<Track> {
+        val q = query.trim()
+        if (q.isEmpty()) return emptyList()
+        val resp = call("search", JSONObject().put("query", q).put("params", VIDEO_FILTER_PARAMS))
         val out = ArrayList<Track>()
         val seen = HashSet<String>()
         fun addTracks(rows: List<Track>) {
@@ -512,6 +543,7 @@ object Ytm {
         "Albums" -> searchCards(query, ALBUM_FILTER_PARAMS, "Album", limit)
         "Artists" -> searchCards(query, ARTIST_FILTER_PARAMS, "Artist", limit)
         "Playlists" -> searchCards(query, COMMUNITY_PLAYLIST_FILTER_PARAMS, "Playlist", limit)
+        "Podcasts" -> searchCards(query, PODCAST_FILTER_PARAMS, "Podcast", limit)
         else -> emptyList()
     }
 

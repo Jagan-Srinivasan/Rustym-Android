@@ -467,7 +467,7 @@ private val BrowseIcons = listOf(
 )
 
 private enum class SearchTab(val label: String) {
-    All("All"), Songs("Songs"), Videos("Videos"), Albums("Albums"), Artists("Artists"), Playlists("Playlists"),
+    All("All"), Songs("Songs"), Videos("Videos"), Albums("Albums"), Artists("Artists"), Playlists("Playlists"), Podcasts("Podcasts"),
 }
 
 /** Compact section header with the same accent dot as SectionTitle, plus an optional action. */
@@ -559,33 +559,78 @@ private fun SearchTabChip(tab: SearchTab, selected: Boolean, onClick: () -> Unit
 }
 
 @Composable
-private fun TopSearchResultCard(card: SearchCard, onClick: (SearchCard) -> Unit) {
+private fun TopSongRow(
+    t: Track,
+    onClick: () -> Unit,
+    onQueue: () -> Unit,
+) {
+    Row(
+        Modifier.fillMaxWidth().clickable(onClick = onClick).padding(horizontal = 8.dp, vertical = 2.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        Art(t.thumb, 36.dp, corner = 6.dp, thumbPx = 120)
+        Column(Modifier.weight(1f)) {
+            Text(t.title, maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.bodyMedium)
+            Text(t.artist, color = Dim, maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.bodySmall)
+        }
+        if (t.durationSec > 0) {
+            Text(fmtTime(t.durationSec * 1000), color = Dim, style = MaterialTheme.typography.bodySmall)
+        }
+        IconButton(onClick = onQueue, modifier = Modifier.size(32.dp)) {
+            Icon(Icons.Filled.PlaylistAdd, "Add to queue", Modifier.size(18.dp), tint = Dim)
+        }
+    }
+}
+
+@Composable
+private fun TopSearchResultCard(
+    card: SearchCard,
+    songs: List<Track> = emptyList(),
+    onClick: (SearchCard) -> Unit,
+    onPlaySong: (Track) -> Unit = {},
+    onQueueSong: (Track) -> Unit = {},
+) {
     Surface(
         modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 6.dp).clickable { onClick(card) },
         shape = RoundedCornerShape(14.dp),
         color = Surface2,
     ) {
-        Row(
-            Modifier.padding(10.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(12.dp),
-        ) {
-            Art(card.thumb, 52.dp, corner = if (card.kind == "Artist") 26.dp else 10.dp)
-            Column(Modifier.weight(1f)) {
-                Text("Top result", color = Dim, style = MaterialTheme.typography.labelMedium)
-                Text(card.title, maxLines = 2, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.titleMedium)
-                if (card.subtitle.isNotBlank()) {
-                    Text(card.subtitle, color = Dim, maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.bodySmall)
+        Column {
+            Row(
+                Modifier.padding(10.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(12.dp),
+            ) {
+                Art(card.thumb, 52.dp, corner = if (card.kind == "Artist") 26.dp else 10.dp)
+                Column(Modifier.weight(1f)) {
+                    Text("Top result", color = Dim, style = MaterialTheme.typography.labelMedium)
+                    Text(card.title, maxLines = 2, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.titleMedium)
+                    if (card.subtitle.isNotBlank()) {
+                        Text(card.subtitle, color = Dim, maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.bodySmall)
+                    }
+                }
+                FilledIconButton(
+                    onClick = { onClick(card) },
+                    modifier = Modifier.size(40.dp),
+                    colors = androidx.compose.material3.IconButtonDefaults.filledIconButtonColors(
+                        containerColor = Accent, contentColor = OnAccent,
+                    ),
+                ) {
+                    Icon(Icons.Filled.PlayArrow, "Play", Modifier.size(22.dp))
                 }
             }
-            FilledIconButton(
-                onClick = { onClick(card) },
-                modifier = Modifier.size(40.dp),
-                colors = androidx.compose.material3.IconButtonDefaults.filledIconButtonColors(
-                    containerColor = Accent, contentColor = OnAccent,
-                ),
-            ) {
-                Icon(Icons.Filled.PlayArrow, "Play", Modifier.size(22.dp))
+            if (songs.isNotEmpty()) {
+                Box(Modifier.fillMaxWidth().height(1.dp).background(MaterialTheme.colorScheme.onSurface.copy(alpha = 0.08f)))
+                Column(Modifier.padding(vertical = 4.dp)) {
+                    songs.forEach { t ->
+                        TopSongRow(
+                            t,
+                            onClick = { onPlaySong(t) },
+                            onQueue = { onQueueSong(t) },
+                        )
+                    }
+                }
             }
         }
     }
@@ -654,7 +699,14 @@ private fun SearchShelf(
 }
 
 @Composable
-private fun SuggestItemRow(card: SearchCard, onClick: () -> Unit) {
+private fun SuggestItemRow(
+    card: SearchCard,
+    onClick: () -> Unit,
+    onQueue: ((Track) -> Unit)? = null,
+    onPlayNext: ((Track) -> Unit)? = null,
+) {
+    val playable = card.kind == "Song" || card.kind == "Video"
+    val track = card.asTrack
     Row(
         Modifier.fillMaxWidth().clickable(onClick = onClick).padding(horizontal = 16.dp, vertical = 6.dp),
         verticalAlignment = Alignment.CenterVertically,
@@ -665,6 +717,16 @@ private fun SuggestItemRow(card: SearchCard, onClick: () -> Unit) {
             Text(card.title, style = MaterialTheme.typography.labelMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
             if (card.subtitle.isNotBlank()) {
                 Text(card.subtitle, color = Dim, style = MaterialTheme.typography.bodySmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            }
+        }
+        if (playable && onPlayNext != null) {
+            IconButton(onClick = { onPlayNext(track) }, modifier = Modifier.size(32.dp)) {
+                Icon(Icons.Filled.SkipNext, "Play next", Modifier.size(18.dp), tint = Dim)
+            }
+        }
+        if (playable && onQueue != null) {
+            IconButton(onClick = { onQueue(track) }, modifier = Modifier.size(32.dp)) {
+                Icon(Icons.Filled.PlaylistAdd, "Add to queue", Modifier.size(18.dp), tint = Dim)
             }
         }
         Icon(Icons.Filled.Search, null, Modifier.size(16.dp), tint = Dim)
@@ -706,7 +768,8 @@ fun SearchScreen(vm: PlayerVM) {
     val focusRequester = remember { FocusRequester() }
 
     fun saveRecent(q: String) {
-        val list = (listOf(q) + recent.filter { it != q }).take(8)
+        val key = q.lowercase()
+        val list = (listOf(q) + recent.filter { it.lowercase() != key }).take(20)
         recent = list
         prefs.edit().putString("recent_searches", org.json.JSONArray(list).toString()).apply()
     }
@@ -737,21 +800,31 @@ fun SearchScreen(vm: PlayerVM) {
         saveRecent(q)
         // Cancel the older request, so a slow search cannot overwrite a newer one.
         searchJob?.cancel()
+        loadedCategories.clear()
         searchJob = scope.launch {
             val r = runCatching {
                 withContext(Dispatchers.IO) {
-                    // YouTube Music's All tab plus its Songs tab, both in the server's own order.
+                    // All plus the Songs and Videos tabs. The filtered lists win when they succeed;
+                    // the All page's own rows are the fallback.
                     val all = runCatching { Ytm.searchAll(q) }
                     val songs = runCatching { Ytm.searchSongs(q, 40) }
-                    if (all.isFailure && songs.isFailure) {
+                    val videos = runCatching { Ytm.searchVideos(q, 40) }
+                    if (all.isFailure && songs.isFailure && videos.isFailure) {
                         throw all.exceptionOrNull() ?: IllegalStateException("network error")
                     }
-                    all.getOrNull() ?: SearchAll(songs = songs.getOrDefault(emptyList()))
+                    val a = all.getOrNull()
+                    val s = songs.getOrDefault(emptyList())
+                    val v = videos.getOrDefault(emptyList())
+                    if (a != null) a.copy(songs = s.ifEmpty { a.songs }, videos = v.ifEmpty { a.videos })
+                    else SearchAll(songs = s, videos = v)
                 }
             }
             if (query.trim() != q) return@launch
             loading = false
-            r.onSuccess { allResult = it; vm.prefetchTracks(it.songs.take(2)) }
+            r.onSuccess {
+                allResult = it
+                vm.prefetchTracks((it.topSongs + it.songs.take(2)).distinctBy { t -> t.id })
+            }
                 .onFailure { error = "Search failed: ${it.message ?: "network error"}" }
         }
     }
@@ -783,7 +856,7 @@ fun SearchScreen(vm: PlayerVM) {
     fun onCardClick(card: SearchCard) {
         when (card.kind) {
             "Song", "Video" -> vm.playOne(card.asTrack)
-            "Album", "Playlist" -> vm.openPlaylist(card.asPlaylist)
+            "Album", "Playlist", "Podcast" -> vm.openPlaylist(card.asPlaylist)
             "Artist", "Mood" -> doSearch(card.title)
         }
     }
@@ -885,7 +958,15 @@ fun SearchScreen(vm: PlayerVM) {
                                     Box(Modifier.fillMaxSize(), Alignment.Center) { EmptyNote("Nothing found for \"$query\".") }
                                 } else LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(bottom = 8.dp)) {
                                     val top = bundle.top
-                                    if (top != null) item { TopSearchResultCard(top) { onCardClick(it) } }
+                                    if (top != null) item {
+                                        TopSearchResultCard(
+                                            top,
+                                            songs = bundle.topSongs.take(3),
+                                            onClick = { onCardClick(it) },
+                                            onPlaySong = { vm.playOne(it) },
+                                            onQueueSong = { vm.addToQueue(it) },
+                                        )
+                                    }
                                     if (bundle.songs.isNotEmpty()) {
                                         item {
                                             SearchSectionHeader("Songs", Modifier.padding(horizontal = horizontal)) {
@@ -944,7 +1025,13 @@ fun SearchScreen(vm: PlayerVM) {
                 }
                 isSuggesting -> LazyColumn(Modifier.weight(1f), contentPadding = PaddingValues(bottom = 8.dp)) {
                     items(suggestionItems, key = { "${it.kind}-${it.id}" }) { card ->
-                        SuggestItemRow(card) { onCardClick(card) }
+                        val playable = card.kind == "Song" || card.kind == "Video"
+                        SuggestItemRow(
+                            card,
+                            onClick = { onCardClick(card) },
+                            onQueue = if (playable) { { vm.addToQueue(card.asTrack) } } else null,
+                            onPlayNext = if (playable) { { vm.playNext(card.asTrack) } } else null,
+                        )
                     }
                     item {
                         Row(

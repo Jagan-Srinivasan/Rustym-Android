@@ -595,7 +595,9 @@ private fun SearchTabChip(label: String, tab: SearchTab, selected: Boolean, onCl
 @Composable
 private fun TopSongRow(
     t: Track,
+    isFav: Boolean,
     onClick: () -> Unit,
+    onFav: () -> Unit,
     onQueue: () -> Unit,
 ) {
     Row(
@@ -613,6 +615,14 @@ private fun TopSongRow(
         }
         IconButton(onClick = onQueue, modifier = Modifier.size(32.dp)) {
             Icon(Icons.Filled.PlaylistAdd, "Add to queue", Modifier.size(18.dp), tint = Dim)
+        }
+        IconButton(onClick = onFav, modifier = Modifier.size(32.dp)) {
+            Icon(
+                if (isFav) Icons.Filled.Favorite else Icons.Filled.FavoriteBorder,
+                if (isFav) "Remove from favourites" else "Add to favourites",
+                Modifier.size(18.dp),
+                tint = if (isFav) Accent else Dim,
+            )
         }
     }
 }
@@ -717,6 +727,8 @@ private fun TopSearchResultCard(
     onClick: (SearchCard) -> Unit,
     onPlaySong: (Track) -> Unit = {},
     onQueueSong: (Track) -> Unit = {},
+    onFavSong: (Track) -> Unit = {},
+    isFavSong: (Track) -> Boolean = { false },
 ) {
     Surface(
         modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 6.dp).clickable { onClick(card) },
@@ -753,7 +765,9 @@ private fun TopSearchResultCard(
                     songs.forEach { t ->
                         TopSongRow(
                             t,
+                            isFav = isFavSong(t),
                             onClick = { onPlaySong(t) },
+                            onFav = { onFavSong(t) },
                             onQueue = { onQueueSong(t) },
                         )
                     }
@@ -1311,6 +1325,8 @@ fun SearchScreen(vm: PlayerVM) {
                                             onClick = { onCardClick(it) },
                                             onPlaySong = { vm.playOne(it) },
                                             onQueueSong = { vm.addToQueue(it) },
+                                            onFavSong = { vm.toggleFavorite(it) },
+                                            isFavSong = { t -> vm.isFavorite(t.id) },
                                         )
                                     }
                                     if (bundle.songs.isNotEmpty()) {

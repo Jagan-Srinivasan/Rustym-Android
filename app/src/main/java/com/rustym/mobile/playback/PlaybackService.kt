@@ -159,8 +159,31 @@ class PlaybackService : MediaSessionService() {
             if (p != null && p.isPlaying) {
                 val prefs = getSharedPreferences("rustym_stats", MODE_PRIVATE)
                 prefs.edit().putLong("listening_ms", prefs.getLong("listening_ms", 0L) + 15_000L).apply()
+                // Save the position now and then so the last song can resume after a kill.
+                saveSession(p)
             }
             mainHandler.postDelayed(this, 15_000L)
+        }
+    }
+
+    /** Saves the queue, song index and position so the app reopens on the last song. */
+    private fun saveSession(player: Player? = session?.player) {
+        val p = player ?: return
+        runCatching {
+            val count = p.mediaItemCount
+            if (count == 0) return@runCatching
+            val tracks = (0 until count).mapNotNull { i ->
+                runCatching { p.getMediaItemAt(i).toTrack() }.getOrNull()
+            }
+            if (tracks.isEmpty()) return@runCatching
+            SavedPlayback.save(
+                this,
+                tracks,
+                p.currentMediaItemIndex,
+                p.currentPosition.coerceAtLeast(0L),
+                QueueSession.sourceId,
+                QueueSession.sourceName,
+            )
         }
     }
     private val sleepRunnable = Runnable {
@@ -284,6 +307,7 @@ class PlaybackService : MediaSessionService() {
                         recordTrackInStats(track)
                     }
                 }
+                saveSession(player)
                 refreshControls()
                 maybeExtendQueue(player)
                 updateWidget(player)
@@ -301,6 +325,8 @@ class PlaybackService : MediaSessionService() {
                     errorRetries = 0
                     prefetchNext(player)
                 }
+                // Paused or stopped: keep the exact position for the next app open.
+                saveSession(player)
                 updateWidget(player)
             }
             override fun onPlaybackStateChanged(playbackState: Int) {
@@ -308,6 +334,8 @@ class PlaybackService : MediaSessionService() {
                 if (playbackState == Player.STATE_ENDED) maybeExtendQueue(player, force = true)
             }
             override fun onTimelineChanged(timeline: androidx.media3.common.Timeline, reason: Int) {
+                // Queue edits (add, remove, move) are saved as they happen.
+                saveSession(player)
                 prefetchNext(player)
             }
             override fun onPlayerError(error: PlaybackException) {
@@ -646,10 +674,28 @@ class PlaybackService : MediaSessionService() {
 
     override fun onTaskRemoved(rootIntent: android.content.Intent?) {
         val p = session?.player
+        // Remember the last song before the app goes away.
+        saveSession(p)
+        val stopOnExit = getSharedPreferences("rustym_settings", MODE_PRIVATE)
+            .getBoolean("stop_on_exit", false)
+        if (stopOnExit) {
+            // "Stop the music and close the app on exit": no background playback.
+            if (p != null) {
+                runCatching {
+                    p.pause()
+                    p.stop()
+                    p.clearMediaItems()
+                }
+            }
+            serviceScope.launch { PlayerWidget.update(this@PlaybackService, null, false) }
+            stopSelf()
+            return
+        }
         if (p == null || !p.playWhenReady || p.mediaItemCount == 0) stopSelf()
     }
 
     override fun onDestroy() {
+        saveSession(session?.player)
         mainHandler.removeCallbacksAndMessages(null)
         AudioFx.release()
         serviceScope.coroutineContext[kotlinx.coroutines.Job]?.cancel()

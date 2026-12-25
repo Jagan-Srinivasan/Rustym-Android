@@ -44,6 +44,7 @@ import com.rustym.mobile.data.thumbnailFor
 import com.rustym.mobile.playback.PlaybackService
 import com.rustym.mobile.playback.AudioCache
 import com.rustym.mobile.playback.QueueSession
+import com.rustym.mobile.playback.SavedPlayback
 import androidx.palette.graphics.Palette as AndroidPalette
 import android.graphics.BitmapFactory
 import androidx.compose.ui.graphics.Color
@@ -178,6 +179,9 @@ class PlayerVM(app: Application) : AndroidViewModel(app) {
     var autoplay by mutableStateOf(settings.getBoolean("autoplay", true)); private set
     var radioSource by mutableStateOf<String?>(null); private set
 
+    /** When on, swiping Rustym away (or leaving the app) stops the music instead of playing on. */
+    var stopOnExit by mutableStateOf(settings.getBoolean("stop_on_exit", false)); private set
+
     // ---- Google account / YouTube Music library ----
     var account by mutableStateOf<Account?>(null); private set
     var liked by mutableStateOf<List<Track>?>(null); private set
@@ -287,11 +291,30 @@ class PlayerVM(app: Application) : AndroidViewModel(app) {
             controller = c
             c.addListener(listener)
             c.setPlaybackSpeed(playbackSpeed)
+            restoreSavedPlayback(c)
             refresh(rebuildQueue = true)
             val queued = pending.toList()
             pending.clear()
             queued.forEach { it() }
         }, ContextCompat.getMainExecutor(ctx))
+    }
+
+    private var restoreChecked = false
+
+    /**
+     * When the service has no queue (app was closed or stopped), load the last saved queue so
+     * the last played song shows in the mini player. It stays paused until the user presses play.
+     */
+    private fun restoreSavedPlayback(c: MediaController) {
+        if (restoreChecked) return
+        restoreChecked = true
+        if (c.mediaItemCount > 0) return
+        val saved = SavedPlayback.load(getApplication()) ?: return
+        QueueSession.sourceId = saved.sourceId
+        QueueSession.sourceName = saved.sourceName
+        radioSource = saved.sourceName
+        c.setMediaItems(saved.tracks.map { it.toMediaItem() }, saved.index, saved.positionMs)
+        // No prepare() or play() here: the stream is resolved only when the user presses play.
     }
 
     private fun refresh(rebuildQueue: Boolean) {
@@ -346,6 +369,13 @@ class PlayerVM(app: Application) : AndroidViewModel(app) {
         autoplay = enabled
         settings.edit().putBoolean("autoplay", enabled).apply()
         message = if (enabled) "Autoplay on" else "Autoplay off - the queue will stop when it ends"
+    }
+
+    fun updateStopOnExit(enabled: Boolean) {
+        stopOnExit = enabled
+        settings.edit().putBoolean("stop_on_exit", enabled).apply()
+        message = if (enabled) "Music stops when you close Rustym"
+        else "Music keeps playing when you close Rustym"
     }
 
     /** Start a radio from any track, like Limusic's "start radio" action. */

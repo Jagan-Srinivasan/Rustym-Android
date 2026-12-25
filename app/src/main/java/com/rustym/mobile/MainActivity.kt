@@ -103,6 +103,17 @@ class MainActivity : ComponentActivity() {
         AutoUpdater.onAppForeground(applicationContext)
     }
 
+    override fun onDestroy() {
+        // "Stop the music and close the app on exit": leaving the app ends playback too.
+        if (isFinishing) {
+            val prefs = getSharedPreferences("rustym_settings", android.content.Context.MODE_PRIVATE)
+            if (prefs.getBoolean("stop_on_exit", false)) {
+                runCatching { stopService(Intent(this, com.rustym.mobile.playback.PlaybackService::class.java)) }
+            }
+        }
+        super.onDestroy()
+    }
+
     /** Opens the update progress box when the status-bar notification is tapped. */
     private fun handleUpdateIntent(i: Intent?) {
         if (i?.getBooleanExtra(AutoUpdater.EXTRA_SHOW_DIALOG, false) == true) {

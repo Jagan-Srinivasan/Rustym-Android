@@ -1,27 +1,22 @@
-# Rustym v1.1.3 🎵
+# Rustym v1.1.4 🎵
 
-**Safer, smarter updates - plus a smaller install.**
-
----
-
-## 📲 Auto-update
-
-- **Daily check:** Rustym checks for new releases at start, and again when it returns to the screen (at most once a day).
-- **Verified download:** the downloaded APK must match the size and SHA-256 fingerprint of the release file before it installs.
-- **Retries:** a failed download retries up to 3 times and tells you why it failed.
-- **Cleanup:** update APK files are removed after every run (success, cancel or fail).
-- **Status-bar notification:** update progress shows in the notification bar, with percent and a "Show" button that opens the progress box again.
-- **Interrupted updates:** if Android kills Rustym during an update, the next start clears the leftover install session and tells you to try again.
+**Rustym now remembers your last song - and you can make it stop on exit.**
 
 ---
 
-## 🔧 Fixes and quality
+## 🎵 Remembers the last played song
 
-- **Crash report sharing:** Settings → About now has a "Share crash report" button when a crash report is saved on the phone.
-- **Fewer GitHub requests:** the release list is cached and revalidated with an ETag, so repeat checks use less of the hourly limit.
-- **Smaller APK:** the release build is now shrunk with R8.
-- **Android 16 ready:** built and targeted for API 36.
-- **Unit tests:** version comparison and queue rules now have tests that run in CI on every build.
+- **Restore on open:** when Rustym is closed or the playback service stops, the last queue, song and position are saved.
+- **Paused on open:** reopening Rustym shows the last song in the mini player, paused at the saved position. Press play to continue.
+- **Saved as you listen:** the state is saved on every song change, queue edit, pause and every 15 seconds while playing.
+
+---
+
+## ⏹️ New setting: Stop the music and close the app on exit
+
+- **Settings → Playback:** new switch "Stop the music and close the app on exit".
+- **Off (default):** music keeps playing in the background when you close Rustym, like before.
+- **On:** closing Rustym (swipe from recent apps, or leave the app) stops playback, clears the queue and stops the background service. The last song is still remembered for next time.
 
 ---
 
@@ -32,4 +27,4 @@
 
 ---
 
-**Full changelog:** https://github.com/Jagan-Srinivasan/Rustym-Android/compare/v1.1.2...v1.1.3
+**Full changelog:** https://github.com/Jagan-Srinivasan/Rustym-Android/compare/v1.1.3...v1.1.4

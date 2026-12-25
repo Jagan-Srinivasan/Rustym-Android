@@ -2065,6 +2065,12 @@ fun SettingsScreen(vm: PlayerVM, onLogin: () -> Unit) {
                     vm.autoplay,
                     vm::updateAutoplay,
                 )
+                SettingsSwitchRow(
+                    "Stop the music and close the app on exit",
+                    "Closing Rustym stops playback instead of playing in the background",
+                    vm.stopOnExit,
+                    vm::updateStopOnExit,
+                )
                 Text("Playback speed", style = MaterialTheme.typography.titleMedium)
                 val speeds = listOf(0.75f, 1f, 1.25f, 1.5f, 1.75f, 2f)
                 SettingsChips(speeds.map { "${it}x" }, speeds.indexOfFirst { it == vm.playbackSpeed }.coerceAtLeast(0)) { i -> vm.updatePlaybackSpeed(speeds[i]) }

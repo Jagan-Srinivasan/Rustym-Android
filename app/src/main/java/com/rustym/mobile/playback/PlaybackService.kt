@@ -166,6 +166,17 @@ class PlaybackService : MediaSessionService() {
         }
     }
 
+    // Refresh the lyrics widget while playing so the current line stays in sync.
+    private val widgetLyricTick = object : Runnable {
+        override fun run() {
+            val p = session?.player
+            if (p != null && p.isPlaying) {
+                updateWidget(p)
+                mainHandler.postDelayed(this, 5_000L)
+            }
+        }
+    }
+
     /** Saves the queue, song index and position so the app reopens on the last song. */
     private fun saveSession(player: Player? = session?.player) {
         val p = player ?: return
@@ -324,6 +335,10 @@ class PlaybackService : MediaSessionService() {
                 if (isPlaying) {
                     errorRetries = 0
                     prefetchNext(player)
+                    mainHandler.removeCallbacks(widgetLyricTick)
+                    mainHandler.post(widgetLyricTick)
+                } else {
+                    mainHandler.removeCallbacks(widgetLyricTick)
                 }
                 // Paused or stopped: keep the exact position for the next app open.
                 saveSession(player)
@@ -428,16 +443,19 @@ class PlaybackService : MediaSessionService() {
                         val currentlyLiked = library.favorites().any { it.id == track.id }
                         if (track.isLocal) {
                             library.toggleFavorite(track)
+                            updateWidget(session.player)
                         } else if (Auth.loggedIn) {
                             serviceScope.launch {
                                 runCatching {
                                     com.rustym.mobile.data.Ytm.setLike(track.id, !currentlyLiked)
                                     val remote = com.rustym.mobile.data.Ytm.liked()
                                     library.replaceFavorites(remote + library.favorites().filter { it.isLocal })
+                                    mainHandler.post { updateWidget(session.player) }
                                 }
                             }
                         }
                     }
+                    refreshControls()
                     return Futures.immediateFuture(SessionResult(SessionResult.RESULT_SUCCESS))
                 }
                 if (customCommand.customAction == ACTION_CYCLE_REPEAT) {
@@ -508,10 +526,54 @@ class PlaybackService : MediaSessionService() {
         // then hand the values to the IO scope which decodes the artwork.
         val track = runCatching { player.currentMediaItem?.toTrack() }.getOrNull()
         val playing = runCatching { player.isPlaying }.getOrDefault(false)
+        val positionMs = runCatching { player.currentPosition }.getOrDefault(0L)
+        val liked = track != null && runCatching { library.isFavorite(track.id) }.getOrDefault(false)
+        val lyric = track?.let { currentLyricForWidget(it, positionMs) } ?: ""
+        val source = track?.let { currentLyricSourceForWidget(it) } ?: ""
         serviceScope.launch {
-            PlayerWidget.update(this@PlaybackService, track, playing)
+            PlayerWidget.update(this@PlaybackService, track, playing, liked, lyric, source)
         }
     }
+
+    private fun currentLyricForWidget(track: Track, positionMs: Long): String {
+        val prefs = getSharedPreferences("rustym_lyrics", MODE_PRIVATE)
+        val raw = prefs.getString(track.id, null)?.trim().orEmpty()
+        if (raw.isBlank() || raw == "__RUSTYM_NO_SYNCED_LYRICS__") return ""
+        val synced = syncedLyricLines(raw)
+        if (synced.isNotEmpty()) {
+            val idx = synced.indexOfLast { it.first <= positionMs }.takeIf { it >= 0 } ?: 0
+            return synced[idx].second
+        }
+        return plainLyrics(raw).lineSequence().firstOrNull { it.isNotBlank() }?.trim().orEmpty()
+    }
+
+    private fun currentLyricSourceForWidget(track: Track): String {
+        val prefs = getSharedPreferences("rustym_lyrics", MODE_PRIVATE)
+        val raw = prefs.getString(track.id, null)?.trim().orEmpty()
+        if (raw.isBlank() || raw == "__RUSTYM_NO_SYNCED_LYRICS__") return ""
+        return if (syncedLyricLines(raw).isNotEmpty()) "Lyrics" else "Saved lyrics"
+    }
+
+    private fun syncedLyricLines(text: String): List<Pair<Long, String>> {
+        val offset = Regex("(?im)^\[offset:([+-]?\d+)]").find(text)?.groupValues?.get(1)?.toLongOrNull() ?: 0L
+        val timestamp = Regex("\[(\d{1,2}):(\d{2})(?:[.:](\d{1,3}))?]")
+        return text.lineSequence().flatMap { line ->
+            val matches = timestamp.findAll(line).toList()
+            if (matches.isEmpty()) return@flatMap emptySequence()
+            val lyric = timestamp.replace(line, "").trim()
+            if (lyric.isBlank()) return@flatMap emptySequence()
+            matches.asSequence().map { match ->
+                val fraction = match.groupValues[3].padEnd(3, '0').ifEmpty { "0" }.toLong()
+                val ms = (match.groupValues[1].toLong() * 60 + match.groupValues[2].toLong()) * 1000 + fraction + offset
+                ms.coerceAtLeast(0L) to lyric
+            }
+        }.sortedBy { it.first }.toList()
+    }
+
+    private fun plainLyrics(text: String): String = text.lines().mapNotNull { line ->
+        if (line.trim().startsWith("[")) Regex("^\[[^\]]+]\s*").replace(line, "").takeIf { it.isNotBlank() }
+        else line.takeIf { it.isNotBlank() }
+    }.joinToString("\n")
 
     /** Save one played song into the play-count statistics file. */
     private fun recordTrackInStats(track: Track) {
@@ -635,6 +697,28 @@ class PlaybackService : MediaSessionService() {
                     updateWidget(p)
                 }
             }
+            PlayerWidget.ACTION_LIKE -> {
+                runCatching {
+                    val track = p?.currentMediaItem?.toTrack() ?: return@runCatching
+                    if (track.isLocal) {
+                        library.toggleFavorite(track)
+                    } else {
+                        val likedNow = library.isFavorite(track.id)
+                        library.toggleFavorite(track)
+                        if (Auth.loggedIn) {
+                            serviceScope.launch {
+                                runCatching {
+                                    com.rustym.mobile.data.Ytm.setLike(track.id, !likedNow)
+                                    val remote = com.rustym.mobile.data.Ytm.liked()
+                                    library.replaceFavorites(remote + library.favorites().filter { it.isLocal })
+                                }
+                            }
+                        }
+                    }
+                    refreshControls()
+                    p?.let { updateWidget(it) } ?: run { serviceScope.launch { PlayerWidget.repaint(this@PlaybackService) } }
+                }
+            }
             PlayerWidget.ACTION_REFRESH -> p?.let { updateWidget(it) }
         }
         return super.onStartCommand(intent, flags, startId)
@@ -687,7 +771,7 @@ class PlaybackService : MediaSessionService() {
                     p.clearMediaItems()
                 }
             }
-            serviceScope.launch { PlayerWidget.update(this@PlaybackService, null, false) }
+            serviceScope.launch { PlayerWidget.update(this@PlaybackService, null, false, false, "", "") }
             stopSelf()
             return
         }

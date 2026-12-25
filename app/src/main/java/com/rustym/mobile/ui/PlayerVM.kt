@@ -165,6 +165,7 @@ class PlayerVM(app: Application) : AndroidViewModel(app) {
             lyricsSource = ""
             lyricsLoading = false
             lyricsNotFound = false
+            runCatching { com.rustym.mobile.playback.PlayerWidget.updateLyric(getApplication(), "", "") }
         } else {
             current?.let { loadLyrics(it) }
         }
@@ -668,6 +669,7 @@ class PlayerVM(app: Application) : AndroidViewModel(app) {
         lyricsSource = ""
         // Keep the lyrics on screen in memory, but do not fetch or write them again right away.
         lyricsNotFound = lyricsText.isBlank()
+        current?.let { runCatching { com.rustym.mobile.playback.PlayerWidget.updateLyric(getApplication(), "", "") } }
     }
 
     /** How many lyrics are cached on this device and roughly how much space they use. */
@@ -843,6 +845,13 @@ class PlayerVM(app: Application) : AndroidViewModel(app) {
             } else {
                 lyricsText = best; lyricsSource = result.second; lyricsNotFound = false
                 lyricsPrefs.edit().putString(requestedTrackId, best).apply()
+                runCatching {
+                    com.rustym.mobile.playback.PlayerWidget.updateLyric(
+                        getApplication(),
+                        currentWidgetLyric(runCatching { controller?.currentPosition ?: 0L }.getOrDefault(0L)),
+                        lyricsSource,
+                    )
+                }
             }
         }
     }
@@ -903,6 +912,23 @@ class PlayerVM(app: Application) : AndroidViewModel(app) {
     }
 
     fun syncedLyricLine(positionMs: Long): String? = syncedLyricLines().getOrNull(activeLyricIndex(positionMs))?.second
+
+    private fun currentWidgetLyric(positionMs: Long): String {
+        if (!lyricsEnabled) return ""
+        val synced = syncedLyricLine(positionMs)
+        if (!synced.isNullOrBlank()) return synced
+        return plainLyrics().lineSequence().firstOrNull { it.isNotBlank() }?.trim().orEmpty()
+    }
+
+    fun syncWidgetLyric(positionMs: Long) {
+        val track = current ?: return
+        val lyric = currentWidgetLyric(positionMs)
+        viewModelScope.launch(Dispatchers.IO) {
+            runCatching {
+                com.rustym.mobile.playback.PlayerWidget.updateLyric(getApplication(), lyric, lyricsSource)
+            }
+        }
+    }
     fun hasSyncedLyrics(): Boolean = syncedLyricLines().isNotEmpty()
     fun plainLyrics(): String = lyricsText.lines().mapNotNull { line ->
         if (line.trim().startsWith("[")) Regex("^\\[[^\\]]+]\\s*").replace(line, "").takeIf { it.isNotBlank() }

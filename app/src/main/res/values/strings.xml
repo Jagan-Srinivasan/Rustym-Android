@@ -6,4 +6,9 @@
     <string name="widget_prev">Previous</string>
     <string name="widget_next">Next</string>
     <string name="widget_playpause">Play or pause</string>
+    <string name="widget_like">Like or unlike</string>
+    <string name="widget_lyrics_label">Rustym lyrics</string>
+    <string name="widget_lyrics_desc">Shows the current song and live lyrics with controls</string>
+    <string name="widget_lyrics_idle">Play a song to see lyrics here</string>
+    <string name="widget_lyrics_missing">No lyrics available for this song</string>
 </resources>

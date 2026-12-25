@@ -1328,6 +1328,9 @@ fun NowPlayingScreen(vm: PlayerVM, onClose: () -> Unit) {
                 plainIndex >= 0 -> plainLines.getOrNull(plainIndex)
                 else -> null
             }
+            LaunchedEffect(t.id, activeIndex, plainIndex, vm.lyricsText, vm.lyricsSource, vm.lyricsEnabled) {
+                vm.syncWidgetLyric(pos)
+            }
             if (vm.lyricsEnabled) Row(Modifier.fillMaxWidth().padding(top = 14.dp, bottom = 2.dp, start = 4.dp, end = 2.dp), verticalAlignment = Alignment.CenterVertically) {
                 Box(Modifier.weight(1f).height(24.dp), contentAlignment = Alignment.CenterStart) {
                     when {

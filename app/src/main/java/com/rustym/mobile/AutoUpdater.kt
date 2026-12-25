@@ -11,16 +11,19 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.core.content.ContextCompat
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.withContext
 import java.io.File
 
 /**
  * Hands-free updates: check GitHub, download the release APK and stage its
- * install through PackageInstaller. The system then shows the one-tap install
- * confirmation ("Install" / "Update") on the first update. The user grants
- * "Install unknown apps" for Rustym once; after a self-update, Android 12+
- * installs later updates without the prompt.
+ * install through PackageInstaller. Android shows its one-tap install dialog
+ * when the phone needs it ("Update" / "Install"). The user grants "Install
+ * unknown apps" for Rustym once. On Android 12+ phones that allow it, a
+ * self-update installs quietly without the dialog. Xiaomi HyperOS refuses
+ * quiet self-updates and always needs the dialog, so Rustym asks for it there.
  */
 object AutoUpdater {
     private const val PREFS = "rustym_settings"
@@ -35,6 +38,15 @@ object AutoUpdater {
     var status by mutableStateOf<String?>(null)
         private set
 
+    /** How one install session ended. */
+    private sealed interface InstallResult {
+        data object Installed : InstallResult
+        data object Cancelled : InstallResult
+        /** The phone refused a quiet install before any dialog; retry with the dialog. */
+        data object Refused : InstallResult
+        data class Failed(val message: String) : InstallResult
+    }
+
     fun init(context: Context) {
         enabled = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).getBoolean(KEY, false)
     }
@@ -47,7 +59,7 @@ object AutoUpdater {
 
     /**
      * The full background flow: check for a newer release, download its APK and
-     * stage the install. Returns a short user-facing result message.
+     * install it. Returns a short user-facing result message.
      */
     suspend fun run(context: Context): String {
         if (busy) return "An update is already in progress…"
@@ -73,14 +85,26 @@ object AutoUpdater {
                 if (pct != null) status = "Downloading… $pct%"
             } ?: return "Download failed - check your connection.".also { status = it }
 
-            status = "Ready to install - confirm in the dialog…"
-            val staged = withContext(Dispatchers.IO) { runCatching { stageInstall(context, apk) } }
-            if (staged.isFailure) {
-                apk.delete()
-                val why = staged.exceptionOrNull()?.message.orEmpty()
-                return "Couldn't start the install${if (why.isNotBlank()) " - $why" else ""}.".also { status = it }
+            status = "Installing Rustym ${latest.tag.removePrefix("v")}…"
+            val result = runCatching { installWithBestFlow(context, apk) }.getOrElse { e ->
+                InstallResult.Failed(e.message.orEmpty().ifBlank { "Android refused the install." })
             }
-            return "Rustym ${latest.tag.removePrefix("v")} is ready - tap Install in the dialog."
+            return when (result) {
+                InstallResult.Installed ->
+                    "Install confirmed - the new version starts when it finishes.".also { status = it }
+                InstallResult.Cancelled -> {
+                    apk.delete()
+                    "Update cancelled - nothing was changed.".also { status = it }
+                }
+                InstallResult.Refused -> {
+                    apk.delete()
+                    "Install didn't finish - Android refused the install.".also { status = it }
+                }
+                is InstallResult.Failed -> {
+                    apk.delete()
+                    "Install didn't finish - ${result.message}".also { status = it }
+                }
+            }
         } finally {
             busy = false
         }
@@ -122,68 +146,123 @@ object AutoUpdater {
         }
 
     /**
-     * Streams the APK into a PackageInstaller session and commits it. The system
-     * posts the install confirmation; our broadcast receiver relaunches it if the
-     * user leaves it (STATUS_PENDING_USER_ACTION).
+     * Installs [apk] over Rustym. On Android 12+ the quiet path is tried first
+     * where it can work, and the normal system update dialog is used when the
+     * phone refuses a quiet install (or always, on Xiaomi phones).
      */
-    private fun stageInstall(context: Context, apk: File) {
+    private suspend fun installWithBestFlow(context: Context, apk: File): InstallResult {
+        val quietAllowed = Build.VERSION.SDK_INT >= Build.VERSION_CODES.S && !isXiaomi()
+        if (quietAllowed) {
+            val quiet = stageInstall(context, apk, requireUserAction = false)
+            if (quiet !is InstallResult.Refused) return quiet
+            status = "Opening the update dialog…"
+        }
+        val dialog = stageInstall(context, apk, requireUserAction = true)
+        return if (dialog is InstallResult.Refused) {
+            InstallResult.Failed("Android refused the install.")
+        } else dialog
+    }
+
+    /** Xiaomi's HyperOS aborts quiet self-updates with "Permission denied". */
+    private fun isXiaomi(): Boolean {
+        val maker = "${Build.MANUFACTURER} ${Build.BRAND}".lowercase()
+        return "xiaomi" in maker || "redmi" in maker || "poco" in maker
+    }
+
+    /**
+     * Streams the APK into a PackageInstaller session, commits it and waits for
+     * Android's answer. [requireUserAction] asks Android for the confirm dialog
+     * (needed on HyperOS and for the first update); without it, Android 12+ may
+     * install the update quietly. Pending confirmations are opened at once.
+     */
+    private suspend fun stageInstall(context: Context, apk: File, requireUserAction: Boolean): InstallResult {
         val appContext = context.applicationContext
         val installer = appContext.packageManager.packageInstaller
         val params = PackageInstaller.SessionParams(PackageInstaller.SessionParams.MODE_FULL_INSTALL).apply {
             setAppPackageName(appContext.packageName)
             setSize(apk.length())
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-                setRequireUserAction(PackageInstaller.SessionParams.USER_ACTION_NOT_REQUIRED)
+                setRequireUserAction(
+                    if (requireUserAction) PackageInstaller.SessionParams.USER_ACTION_REQUIRED
+                    else PackageInstaller.SessionParams.USER_ACTION_NOT_REQUIRED,
+                )
             }
         }
         val sessionId = installer.createSession(params)
-        val session = installer.openSession(sessionId)
-        try {
-            apk.inputStream().use { input ->
-                session.openWrite("rustym_apk", 0, apk.length()).use { out ->
-                    input.copyTo(out)
-                    session.fsync(out)
-                }
-            }
+        val outcome = CompletableDeferred<InstallResult>()
+        var cardShown = false
 
-            // Register before commit so the install status broadcast cannot arrive first.
-            val receiver = object : BroadcastReceiver() {
-                override fun onReceive(ctx: Context, intent: Intent) {
-                    val extras = intent.extras ?: return
-                    when (extras.getInt(PackageInstaller.EXTRA_STATUS, -1)) {
-                        PackageInstaller.STATUS_PENDING_USER_ACTION -> {
-                            @Suppress("DEPRECATION")
-                            val confirm = extras.get(Intent.EXTRA_INTENT) as? Intent
-                            runCatching {
-                                confirm?.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-                                appContext.startActivity(confirm!!)
-                            }
+        val receiver = object : BroadcastReceiver() {
+            override fun onReceive(ctx: Context, intent: Intent) {
+                val extras = intent.extras ?: return
+                val code = extras.getInt(PackageInstaller.EXTRA_STATUS, PackageInstaller.STATUS_FAILURE)
+                val message = extras.getString(PackageInstaller.EXTRA_STATUS_MESSAGE).orEmpty().trim()
+                when (code) {
+                    PackageInstaller.STATUS_PENDING_USER_ACTION -> {
+                        cardShown = true
+                        @Suppress("DEPRECATION")
+                        val confirm = extras.get(Intent.EXTRA_INTENT) as? Intent
+                        status = "Confirm the update in the dialog…"
+                        val opened = confirm != null && runCatching {
+                            confirm.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                            appContext.startActivity(confirm)
+                        }.isSuccess
+                        if (!opened) outcome.complete(InstallResult.Failed("couldn't open the install dialog."))
+                    }
+                    PackageInstaller.STATUS_SUCCESS -> outcome.complete(InstallResult.Installed)
+                    else -> {
+                        val result = when {
+                            // Refused before any dialog (for example HyperOS on a
+                            // quiet update): the caller retries with the dialog.
+                            !cardShown && code in setOf(
+                                PackageInstaller.STATUS_FAILURE,
+                                PackageInstaller.STATUS_FAILURE_ABORTED,
+                                PackageInstaller.STATUS_FAILURE_BLOCKED,
+                            ) -> InstallResult.Refused
+                            // The dialog was shown and the user closed it.
+                            cardShown && code == PackageInstaller.STATUS_FAILURE_ABORTED ->
+                                InstallResult.Cancelled
+                            else -> InstallResult.Failed(
+                                message.ifBlank { "Android refused the install." },
+                            )
                         }
-                        PackageInstaller.STATUS_SUCCESS -> {
-                            status = "Install confirmed - the new version starts after it finishes."
-                            runCatching { appContext.unregisterReceiver(this) }
-                        }
-                        else -> {
-                            val msg = extras.getString(PackageInstaller.EXTRA_STATUS_MESSAGE).orEmpty()
-                            status = "Install didn't finish${if (msg.isNotBlank()) " - $msg" else ""}."
-                            runCatching { appContext.unregisterReceiver(this) }
-                        }
+                        outcome.complete(result)
                     }
                 }
             }
-            val filter = IntentFilter(ACTION_INSTALL_STATUS)
+        }
+
+        val filter = IntentFilter(ACTION_INSTALL_STATUS)
+        try {
+            // Register before commit so the install status broadcast cannot arrive first.
             if (Build.VERSION.SDK_INT >= 33) {
                 appContext.registerReceiver(receiver, filter, ContextCompat.RECEIVER_NOT_EXPORTED)
             } else {
                 appContext.registerReceiver(receiver, filter)
             }
 
-            val statusIntent = Intent(ACTION_INSTALL_STATUS).setPackage(appContext.packageName)
-            val flags = PendingIntent.FLAG_UPDATE_CURRENT or
-                (if (Build.VERSION.SDK_INT >= 31) PendingIntent.FLAG_MUTABLE else 0)
-            session.commit(PendingIntent.getBroadcast(appContext, sessionId, statusIntent, flags).intentSender)
+            withContext(Dispatchers.IO) {
+                installer.openSession(sessionId).use { session ->
+                    session.openWrite("rustym_apk", 0, apk.length()).use { out ->
+                        apk.inputStream().use { it.copyTo(out) }
+                        session.fsync(out)
+                    }
+                    val statusIntent = Intent(ACTION_INSTALL_STATUS).setPackage(appContext.packageName)
+                    val flags = PendingIntent.FLAG_UPDATE_CURRENT or
+                        (if (Build.VERSION.SDK_INT >= 31) PendingIntent.FLAG_MUTABLE else 0)
+                    session.commit(PendingIntent.getBroadcast(appContext, sessionId, statusIntent, flags).intentSender)
+                }
+            }
+
+            // The UI may leave the screen while the dialog is open; keep waiting for the answer.
+            val result = withContext(NonCancellable) { outcome.await() }
+            if (result !is InstallResult.Installed) runCatching { installer.abandonSession(sessionId) }
+            return result
+        } catch (e: Throwable) {
+            runCatching { installer.abandonSession(sessionId) }
+            throw e
         } finally {
-            session.close()
+            runCatching { appContext.unregisterReceiver(receiver) }
         }
     }
 }

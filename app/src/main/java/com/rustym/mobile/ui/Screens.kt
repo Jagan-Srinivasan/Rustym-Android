@@ -1422,7 +1422,8 @@ private fun LibTabCard(label: String, icon: ImageVector, sub: String, selected: 
 @Composable
 fun LibraryScreen(vm: PlayerVM) {
     var tabIndex by rememberSaveable { mutableIntStateOf(0) }
-    val tab = LibTab.entries[tabIndex.coerceIn(0, LibTab.entries.lastIndex)]
+    val entries = LibTab.entries
+    val tab = entries[tabIndex.coerceIn(0, entries.lastIndex)]
     var pendingDelete by remember { mutableStateOf<String?>(null) }
 
     LaunchedEffect(tab, vm.account) {

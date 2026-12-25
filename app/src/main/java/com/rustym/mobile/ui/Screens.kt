@@ -1718,6 +1718,27 @@ fun UpdateAvailableDialog(release: Updater.Release, onOpen: () -> Unit, onDismis
     )
 }
 
+/** Message box that shows auto-update progress (check, download, install) and the result. */
+@Composable
+fun AutoUpdateProgressDialog(onDismiss: () -> Unit) {
+    val busy = AutoUpdater.busy
+    val message = AutoUpdater.status ?: if (busy) "Checking for updates…" else "Update finished."
+    AlertDialog(
+        onDismissRequest = { if (!busy) onDismiss() },
+        properties = DialogProperties(dismissOnBackPress = !busy, dismissOnClickOutside = !busy),
+        title = { Text(if (busy) "Updating Rustym" else "Rustym update") },
+        text = {
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                if (busy) CircularProgressIndicator(Modifier.size(20.dp), strokeWidth = 2.dp, color = Accent)
+                Text(message, color = Dim)
+            }
+        },
+        confirmButton = {
+            if (!busy) TextButton(onClick = onDismiss) { Text("OK", color = Accent) }
+        },
+    )
+}
+
 private val WhatsNewFallback = """
     • Swipe the Now Playing card left or right to change songs
     • Swipe up or down on the album art to change the volume

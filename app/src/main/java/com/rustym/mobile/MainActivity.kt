@@ -70,6 +70,7 @@ import com.rustym.mobile.ui.SignInNoticeDialog
 import com.rustym.mobile.ui.SettingsScreen
 import com.rustym.mobile.ui.Surface2
 import com.rustym.mobile.ui.Dim
+import com.rustym.mobile.ui.AutoUpdateProgressDialog
 import com.rustym.mobile.ui.UpdateAvailableDialog
 import com.rustym.mobile.ui.WhatsNewDialog
 import com.rustym.mobile.AutoUpdater
@@ -121,7 +122,15 @@ private fun RustymRoot(vm: PlayerVM = viewModel()) {
 
     // ---- app update: auto-check at startup + "What's new" after an update ----
     var updateRelease by remember { mutableStateOf<Updater.Release?>(null) }
+    var autoUpdateDialog by remember { mutableStateOf(false) }
     var whatsNew by remember { mutableStateOf<Pair<String, Updater.Release?>?>(null) }
+    // Any auto-update run (startup or the Settings switch) shows a progress message box.
+    LaunchedEffect(AutoUpdater.busy) {
+        if (AutoUpdater.busy) {
+            autoUpdateDialog = true
+            updateRelease = null
+        }
+    }
     LaunchedEffect(Unit) {
         val info = runCatching { context.packageManager.getPackageInfo(context.packageName, 0) }.getOrNull() ?: return@LaunchedEffect
         val verCode = info.longVersionCode.toInt()
@@ -144,9 +153,13 @@ private fun RustymRoot(vm: PlayerVM = viewModel()) {
         }
         releases.firstOrNull()?.let { latest ->
             if (Updater.isNewer(latest.tag, verName)) {
-                updateRelease = latest
-                // Auto-update mode: fetch and stage the install quietly in the background.
-                if (AutoUpdater.enabled && !AutoUpdater.busy) AutoUpdater.run(context)
+                if (AutoUpdater.enabled) {
+                    // Auto-update mode: show the progress message box, not the release prompt.
+                    autoUpdateDialog = true
+                    if (!AutoUpdater.busy) AutoUpdater.run(context)
+                } else {
+                    updateRelease = latest
+                }
             }
         }
     }
@@ -199,6 +212,9 @@ private fun RustymRoot(vm: PlayerVM = viewModel()) {
         if (showPlayer) NowPlayingScreen(vm) { showPlayer = false }
         whatsNew?.let { (ver, release) ->
             WhatsNewDialog(release, ver) { whatsNew = null }
+        }
+        if (autoUpdateDialog) {
+            AutoUpdateProgressDialog { autoUpdateDialog = false }
         }
         updateRelease?.let { release ->
             UpdateAvailableDialog(

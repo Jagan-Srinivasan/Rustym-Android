@@ -148,7 +148,7 @@ object ThemeStore {
     var artworkTint by mutableStateOf(true)
         private set
     /** Optional app font theme copied from the user's installed "Violet Heart" theme. */
-    var violetHeartFont by mutableStateOf(false)
+    var violetHeartFont by mutableStateOf(true)
         private set
     private var basePalette: Palette = MidnightPalette
 
@@ -168,7 +168,7 @@ object ThemeStore {
         glassEffects = p.getBoolean(GLASS_KEY, true)
         useDynamicColors = p.getBoolean(DYNAMIC_KEY, false)
         artworkTint = p.getBoolean(ARTWORK_KEY, true)
-        violetHeartFont = p.getBoolean(VIOLET_HEART_FONT_KEY, false)
+        violetHeartFont = p.getBoolean(VIOLET_HEART_FONT_KEY, true)
         palette = basePalette.withSafeAccent(accent)
     }
 

@@ -17,7 +17,6 @@ import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.rememberScrollState
@@ -31,6 +30,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.offset
@@ -141,6 +141,7 @@ import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
@@ -450,7 +451,80 @@ private val ExploreMoods = listOf(
     "Love songs", "Workout", "Chill lo-fi", "Party", "Sad songs", "Road trip", "Classics",
 )
 
-@OptIn(androidx.compose.foundation.layout.ExperimentalLayoutApi::class)
+private val BrowseIcons = listOf(
+    Icons.Filled.PlayArrow, Icons.Filled.Headphones, Icons.Filled.Favorite,
+    Icons.Filled.QueueMusic, Icons.Filled.BarChart, Icons.Filled.Tune,
+    Icons.Filled.Shuffle, Icons.Filled.PlaylistAdd, Icons.Filled.ThumbUp,
+    Icons.Filled.FavoriteBorder, Icons.Filled.History, Icons.Filled.Search,
+)
+
+/** Compact section header with the same accent dot as SectionTitle, plus an optional action. */
+@Composable
+private fun SearchSectionHeader(
+    title: String,
+    modifier: Modifier = Modifier,
+    action: (@Composable () -> Unit)? = null,
+) {
+    Row(
+        modifier = modifier.fillMaxWidth().padding(top = 12.dp, bottom = 4.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Box(Modifier.size(6.dp).background(Accent, CircleShape))
+        Text(
+            title,
+            modifier = Modifier.padding(start = 8.dp),
+            style = MaterialTheme.typography.titleMedium,
+            color = MaterialTheme.colorScheme.onBackground,
+        )
+        if (action != null) {
+            Spacer(Modifier.weight(1f))
+            action()
+        }
+    }
+}
+
+@Composable
+private fun SearchChip(text: String, onClick: () -> Unit) {
+    Surface(
+        onClick = onClick,
+        shape = RoundedCornerShape(16.dp),
+        color = Surface2,
+    ) {
+        Row(
+            Modifier.height(32.dp).padding(horizontal = 10.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
+        ) {
+            Icon(Icons.Filled.History, null, Modifier.size(14.dp), tint = Dim)
+            Text(text, Modifier.widthIn(max = 160.dp), style = MaterialTheme.typography.labelMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        }
+    }
+}
+
+@Composable
+private fun BrowseTile(
+    label: String,
+    icon: ImageVector,
+    height: Dp,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    Surface(
+        onClick = onClick,
+        modifier = modifier.height(height),
+        shape = RoundedCornerShape(14.dp),
+        color = Surface2,
+    ) {
+        Column(
+            Modifier.fillMaxSize().padding(10.dp),
+            verticalArrangement = Arrangement.SpaceBetween,
+        ) {
+            Icon(icon, null, Modifier.size(20.dp), tint = Accent)
+            Text(label, style = MaterialTheme.typography.labelMedium, maxLines = 2, overflow = TextOverflow.Ellipsis)
+        }
+    }
+}
+
 @Composable
 fun SearchScreen(vm: PlayerVM) {
     val context = LocalContext.current
@@ -461,6 +535,7 @@ fun SearchScreen(vm: PlayerVM) {
     var error by remember { mutableStateOf<String?>(null) }
     var suggestions by remember { mutableStateOf<List<String>>(emptyList()) }
     var searchJob by remember { mutableStateOf<Job?>(null) }
+    var browseExpanded by rememberSaveable { mutableStateOf(false) }
     // Recent searches are stored as JSON, so any text (including "|") is safe.
     var recent by remember {
         mutableStateOf(
@@ -536,129 +611,181 @@ fun SearchScreen(vm: PlayerVM) {
         }
     }
 
-    Column(Modifier.fillMaxSize()) {
-        OutlinedTextField(
-            value = query,
-            onValueChange = { query = it; results = null; error = null; searchJob?.cancel(); loading = false },
-            modifier = Modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp, top = 20.dp, bottom = 8.dp),
-            placeholder = { Text("Songs, artists, moods…") },
-            leadingIcon = { Icon(Icons.Filled.Search, null, tint = if (query.isNotBlank()) Accent else Dim) },
-            trailingIcon = {
-                if (query.isNotEmpty()) IconButton(onClick = { query = ""; results = null; suggestions = emptyList() }) {
-                    Icon(Icons.Filled.Clear, "Clear")
-                }
-            },
-            singleLine = true,
-            keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
-            keyboardActions = KeyboardActions(onSearch = { doSearch() }),
-            shape = RoundedCornerShape(28.dp),
-            colors = OutlinedTextFieldDefaults.colors(focusedBorderColor = Accent, cursorColor = Accent),
-        )
-        if (loading) LinearProgressIndicator(Modifier.fillMaxWidth(), color = Accent)
+    BoxWithConstraints(Modifier.fillMaxSize()) {
+        val wide = maxWidth >= 600.dp
+        val horizontal = if (wide) 24.dp else 16.dp
+        val tileHeight = if (wide) 76.dp else 66.dp
+        val columns = 3
 
-        val list = results
-        when {
-            error != null -> {
-                EmptyNote(error!!)
-                TextButton(onClick = { error = null; doSearch(query.trim()) }, modifier = Modifier.align(Alignment.CenterHorizontally)) { Text("Retry", color = Accent) }
-            }
-            list != null && list.isEmpty() -> EmptyNote("Nothing found for \"$query\".")
-            list != null -> {
-                val top = list.firstOrNull()
-                if (top != null) {
-                    Surface(
-                        modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp).clickable { vm.play(list, 0) },
-                        shape = RoundedCornerShape(16.dp),
-                        color = Surface2,
-                    ) {
-                        Row(Modifier.padding(12.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                            Art(top.thumb, 72.dp, corner = 12.dp)
-                            Column(Modifier.weight(1f)) {
-                                Text("Top result", color = Dim, style = MaterialTheme.typography.labelMedium)
-                                Text(top.title, maxLines = 2, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.titleMedium)
-                                Text(top.artist, color = Dim, maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.bodySmall)
-                            }
-                            FilledIconButton(onClick = { vm.play(list, 0) }, colors = androidx.compose.material3.IconButtonDefaults.filledIconButtonColors(containerColor = Accent, contentColor = OnAccent)) {
-                                Icon(Icons.Filled.PlayArrow, "Play")
+        Column(Modifier.fillMaxSize().background(Bg)) {
+            OutlinedTextField(
+                value = query,
+                onValueChange = { query = it; results = null; error = null; searchJob?.cancel(); loading = false },
+                modifier = Modifier.fillMaxWidth().padding(horizontal = horizontal, vertical = 10.dp).height(48.dp),
+                placeholder = { Text("Songs, artists, moods…", style = MaterialTheme.typography.bodyMedium) },
+                leadingIcon = { Icon(Icons.Filled.Search, null, Modifier.size(20.dp), tint = if (query.isNotBlank()) Accent else Dim) },
+                trailingIcon = {
+                    if (query.isNotEmpty()) IconButton(onClick = { query = ""; results = null; suggestions = emptyList() }) {
+                        Icon(Icons.Filled.Clear, "Clear", Modifier.size(20.dp))
+                    }
+                },
+                singleLine = true,
+                keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
+                keyboardActions = KeyboardActions(onSearch = { doSearch() }),
+                shape = RoundedCornerShape(24.dp),
+                colors = OutlinedTextFieldDefaults.colors(focusedBorderColor = Accent, cursorColor = Accent),
+            )
+            if (loading) LinearProgressIndicator(Modifier.fillMaxWidth().height(3.dp), color = Accent)
+
+            val list = results
+            when {
+                error != null -> Box(Modifier.weight(1f).fillMaxWidth(), Alignment.Center) {
+                    Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                        EmptyNote(error!!)
+                        TextButton(onClick = { error = null; doSearch(query.trim()) }) { Text("Retry", color = Accent) }
+                    }
+                }
+                list != null && list.isEmpty() -> Box(Modifier.weight(1f).fillMaxWidth(), Alignment.Center) {
+                    EmptyNote("Nothing found for \"$query\".")
+                }
+                list != null -> LazyColumn(
+                    modifier = Modifier.weight(1f),
+                    contentPadding = PaddingValues(bottom = 8.dp),
+                ) {
+                    item {
+                        val top = list.firstOrNull()
+                        if (top != null) {
+                            Surface(
+                                modifier = Modifier.fillMaxWidth().padding(horizontal = horizontal, vertical = 6.dp)
+                                    .clickable { vm.play(list, 0) },
+                                shape = RoundedCornerShape(14.dp),
+                                color = Surface2,
+                            ) {
+                                Row(
+                                    Modifier.padding(10.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                                ) {
+                                    Art(top.thumb, 52.dp, corner = 10.dp)
+                                    Column(Modifier.weight(1f)) {
+                                        Text("Top result", color = Dim, style = MaterialTheme.typography.labelMedium)
+                                        Text(top.title, maxLines = 2, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.titleMedium)
+                                        Text(top.artist, color = Dim, maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.bodySmall)
+                                    }
+                                    FilledIconButton(
+                                        onClick = { vm.play(list, 0) },
+                                        modifier = Modifier.size(40.dp),
+                                        colors = androidx.compose.material3.IconButtonDefaults.filledIconButtonColors(
+                                            containerColor = Accent, contentColor = OnAccent,
+                                        ),
+                                    ) {
+                                        Icon(Icons.Filled.PlayArrow, "Play", Modifier.size(22.dp))
+                                    }
+                                }
                             }
                         }
                     }
-                }
-                Row(Modifier.fillMaxWidth().padding(start = 16.dp, end = 8.dp, top = 4.dp), verticalAlignment = Alignment.CenterVertically) {
-                    Text("Songs", style = MaterialTheme.typography.titleMedium, modifier = Modifier.weight(1f))
-                    TextButton(onClick = { results = null; query = ""; suggestions = emptyList() }) { Text("Back to explore", color = Accent) }
-                }
-                LazyColumn(Modifier.fillMaxSize()) {
+                    item {
+                        SearchSectionHeader("Songs", Modifier.padding(horizontal = horizontal)) {
+                            TextButton(
+                                onClick = { results = null; query = ""; suggestions = emptyList() },
+                                contentPadding = PaddingValues(horizontal = 8.dp, vertical = 0.dp),
+                            ) { Text("Back to explore", color = Accent, style = MaterialTheme.typography.labelLarge) }
+                        }
+                    }
                     itemsIndexed(list, key = { i, t -> "$i-${t.id}" }) { i, t ->
                         TrackRow(t, vm.current?.id == t.id, vm.isFavorite(t.id), { vm.play(list, i) }, { vm.toggleFavorite(t) }, { vm.addToQueue(t) })
                     }
                 }
-            }
-            query.isNotBlank() && suggestions.isNotEmpty() -> LazyColumn(Modifier.fillMaxSize()) {
-                item {
-                    Row(
-                        Modifier.fillMaxWidth().clickable { doSearch() }.padding(horizontal = 16.dp, vertical = 12.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        Icon(Icons.Filled.Search, null, Modifier.size(20.dp), tint = Accent)
-                        Text("Search for \"$query\"", Modifier.padding(start = 14.dp), style = MaterialTheme.typography.bodyLarge, color = Accent)
+                query.isNotBlank() && suggestions.isNotEmpty() -> LazyColumn(
+                    modifier = Modifier.weight(1f),
+                    contentPadding = PaddingValues(bottom = 8.dp),
+                ) {
+                    item {
+                        Row(
+                            Modifier.fillMaxWidth().clickable { doSearch() }.padding(horizontal = horizontal, vertical = 10.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Icon(Icons.Filled.Search, null, Modifier.size(20.dp), tint = Accent)
+                            Text("Search for \"$query\"", Modifier.padding(start = 12.dp), style = MaterialTheme.typography.bodyLarge, color = Accent)
+                        }
                     }
-                }
-                items(suggestions, key = { "s-$it" }) { s ->
-                    Row(
-                        Modifier.fillMaxWidth().clickable { doSearch(s) }.padding(horizontal = 16.dp, vertical = 12.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        Icon(Icons.Filled.Search, null, Modifier.size(20.dp), tint = Dim)
-                        Text(s, Modifier.padding(start = 14.dp), maxLines = 1, overflow = TextOverflow.Ellipsis)
-                    }
-                }
-            }
-            else -> {
-                // ---- explore: recent searches, moods and trending picks
-                if (recent.isNotEmpty()) {
-                    Row(Modifier.fillMaxWidth().padding(start = 16.dp, end = 8.dp, top = 8.dp), verticalAlignment = Alignment.CenterVertically) {
-                        Text("Recent", style = MaterialTheme.typography.titleMedium, modifier = Modifier.weight(1f))
-                        TextButton(onClick = { clearRecent() }) { Text("Clear", color = Dim) }
-                    }
-                    Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(horizontal = 16.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        recent.forEach { q ->
-                            FilterChip(
-                                selected = false,
-                                onClick = { doSearch(q) },
-                                label = { Text(q, maxLines = 1) },
-                                leadingIcon = { Icon(Icons.Filled.History, null, Modifier.size(18.dp), tint = Dim) },
-                            )
+                    items(suggestions, key = { "s-$it" }) { s ->
+                        Row(
+                            Modifier.fillMaxWidth().clickable { doSearch(s) }.padding(horizontal = horizontal, vertical = 10.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Icon(Icons.Filled.Search, null, Modifier.size(20.dp), tint = Dim)
+                            Text(s, Modifier.padding(start = 12.dp), maxLines = 1, overflow = TextOverflow.Ellipsis)
                         }
                     }
                 }
-                SectionTitle("Browse")
-                FlowRow(
-                    Modifier.fillMaxWidth().padding(horizontal = 16.dp),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                else -> LazyColumn(
+                    modifier = Modifier.weight(1f),
+                    contentPadding = PaddingValues(bottom = 8.dp),
                 ) {
-                    ExploreMoods.forEach { mood ->
-                        FilterChip(
-                            selected = false,
-                            onClick = { doSearch(mood) },
-                            label = { Text(mood) },
-                            colors = FilterChipDefaults.filterChipColors(
-                                containerColor = Surface2,
-                                labelColor = MaterialTheme.colorScheme.onBackground,
-                            ),
-                        )
+                    if (recent.isNotEmpty()) {
+                        item { SearchSectionHeader("Recent searches", Modifier.padding(horizontal = horizontal)) {
+                            TextButton(
+                                onClick = { clearRecent() },
+                                contentPadding = PaddingValues(horizontal = 8.dp, vertical = 0.dp),
+                            ) { Text("Clear", color = Dim, style = MaterialTheme.typography.labelLarge) }
+                        } }
+                        item {
+                            Row(
+                                Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(horizontal = horizontal),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            ) {
+                                recent.forEach { q -> SearchChip(q) { doSearch(q) } }
+                            }
+                        }
                     }
-                }
-                SectionTitle("Trending now")
-                val tr = trending
-                when {
-                    tr == null -> Box(Modifier.fillMaxWidth().padding(24.dp), Alignment.Center) { CircularProgressIndicator(color = Accent) }
-                    else -> LazyColumn(Modifier.fillMaxSize()) {
+                    item {
+                        SearchSectionHeader("Browse", Modifier.padding(horizontal = horizontal)) {
+                            TextButton(
+                                onClick = { browseExpanded = !browseExpanded },
+                                contentPadding = PaddingValues(horizontal = 8.dp, vertical = 0.dp),
+                            ) {
+                                Text(if (browseExpanded) "Show less" else "See All", color = Accent, style = MaterialTheme.typography.labelLarge)
+                            }
+                        }
+                    }
+                    item {
+                        val moods = if (browseExpanded) ExploreMoods else ExploreMoods.take(columns * 2)
+                        Column(
+                            Modifier.fillMaxWidth().padding(horizontal = horizontal),
+                            verticalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                            moods.chunked(columns).forEachIndexed { rowIndex, row ->
+                                Row(
+                                    Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                ) {
+                                    row.forEachIndexed { colIndex, mood ->
+                                        BrowseTile(
+                                            label = mood,
+                                            icon = BrowseIcons[rowIndex * columns + colIndex % BrowseIcons.size],
+                                            height = tileHeight,
+                                            onClick = { doSearch(mood) },
+                                            modifier = Modifier.weight(1f),
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    item { SearchSectionHeader("Trending now", Modifier.padding(horizontal = horizontal)) }
+                    val tr = trending
+                    if (tr == null) {
+                        item {
+                            Box(Modifier.fillMaxWidth().padding(20.dp), Alignment.Center) {
+                                CircularProgressIndicator(color = Accent, modifier = Modifier.size(26.dp), strokeWidth = 2.dp)
+                            }
+                        }
+                    } else {
                         itemsIndexed(tr, key = { i, t -> "tr-$i-${t.id}" }) { i, t ->
                             TrackRow(t, vm.current?.id == t.id, vm.isFavorite(t.id), { vm.play(tr, i) }, { vm.toggleFavorite(t) }, { vm.addToQueue(t) })
                         }
-                        item { Box(Modifier.size(16.dp)) }
                     }
                 }
             }

@@ -1,19 +1,15 @@
-package com.rustymobile.data
-
-import com.rustym.mobile.data.SearchCard
-import kotlinx.Serializable
+package com.rustym.mobile.data
 
 /**
  * Search screen state mirroring Limusic's structure.
  * Holds all search result types and UI state.
  */
-@Serializable
 data class SearchScreenState(
     /** Search type filter (All, Songs, Videos, Albums, Artists, Playlists, Podcasts) */
     var searchType: SearchType = SearchType.ALL,
 
-    /** Top result from All search, with up to 3 of its songs */
-    var top: SearchAll? = null,
+    /** Top result card from All search */
+    var top: SearchCard? = null,
 
     /** Songs from the All search top result */
     var topSongs: List<Track> = emptyList(),
@@ -43,7 +39,7 @@ data class SearchScreenState(
     var suggestYTItems: List<SearchCard> = emptyList(),
 
     /** Currently loaded categories cache */
-    var loadedCategories: MutableSet<String> = mutableSetOf()
+    var loadedCategories: MutableSet<String> = mutableSetOf(),
 )
 
 /** Search type filter enum, matching Limusic's SearchType. */

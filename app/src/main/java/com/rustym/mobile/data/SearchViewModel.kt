@@ -1,161 +1,156 @@
 package com.rustym.mobile.data
 
-import kotlinx.coroutines.CoroutineScope
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.flow.Flow
+import androidx.lifecycle.ViewModel
+import androidx.lifecycle.viewModelScope
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.withContext
 
 /**
  * SearchViewModel mirroring Limusic's pattern.
  * Handles parallel search queries, caching, and type filtering.
- * All functions block: call from ViewModel scope.
  */
 class SearchViewModel(
-    private val searchRepository: SearchRepository,
-) {
-    // Core state - kept in ViewModel so switching tabs never reloads the search page.
-    @Volatile private var _searchScreenState = SearchScreenState()
-    val searchScreenState: MutableStateFlow<SearchScreenState> = _searchScreenState
+    private val searchRepository: SearchRepository = SearchRepositoryImpl(),
+) : ViewModel() {
 
-    // UI state for loading/error states
-    @Volatile private var _searchScreenUIState = sealedclass SearchScreenUIState.Empty
-    val searchScreenUIState: MutableStateFlow<SearchScreenUIState> = _searchScreenUIState
+    private val _searchScreenState = MutableStateFlow(SearchScreenState())
+    val searchScreenState: StateFlow<SearchScreenState> = _searchScreenState.asStateFlow()
 
-    // Search history (simple in-memory + prefs could be added later)
-    private val searchHistory = MutableMap<String, Long>()
-    private var historySize = 0
+    private val _searchScreenUIState = MutableStateFlow<SearchScreenUIState>(SearchScreenUIState.Empty)
+    val searchScreenUIState: StateFlow<SearchScreenUIState> = _searchScreenUIState.asStateFlow()
 
-    init {
-        // Reset state on new ViewModel creation (app restart)
-        _searchScreenState.value = SearchScreenState()
-        _searchScreenUIState = sealedclass SearchScreenUIState.Empty
-    }
+    private val _searchHistory = MutableStateFlow<List<String>>(emptyList())
+    val searchHistory: StateFlow<List<String>> = _searchHistory.asStateFlow()
+
+    private var searchJob: Job? = null
+    private var categoryJob: Job? = null
+    private var suggestJob: Job? = null
 
     /** Initiate a search query - mirrors Limusic's search() */
     fun search(query: String) {
-        if (query.isBlank()) return
+        val q = query.trim()
+        if (q.isEmpty()) return
 
-        // Cancel any in-flight search
-        // (ViewModel scope handles this on reset)
+        searchJob?.cancel()
+        categoryJob?.cancel()
+        suggestJob?.cancel()
 
-        // Update UI to loading
-        _searchScreenUIState = sealedclass SearchScreenUIState.Loading
+        _searchScreenUIState.value = SearchScreenUIState.Loading
+        _searchScreenState.value = SearchScreenState()
+        insertSearchHistory(q)
 
-        // Launch parallel searches in IO dispatcher
-        launch(Dispatchers.IO) {
-            // 1. Search All (top result + all sections)
-            val allResult = runCatching {
-                searchRepository.searchAll(query).firstOrNull() ?: SearchAll()
-            }.getOrDefault(SearchAll())
+        searchJob = viewModelScope.launch {
+            val all = runCatching { searchRepository.searchAll(q).first() }.getOrDefault(SearchAll())
+            val songs = runCatching { searchRepository.searchSongs(q).first() }.getOrDefault(emptyList())
+            val videos = runCatching { searchRepository.searchVideos(q).first() }.getOrDefault(emptyList())
 
-            // 2. Search Songs
-            val songsResult = runCatching {
-                searchRepository.searchSongs(query).firstOrNull() ?: emptyList()
-            }.getOrEmpty()
-
-            // 3. Search Videos
-            val videosResult = runCatching {
-                searchRepository.searchVideos(query).firstOrNull() ?: emptyList()
-            }.getOrEmpty()
-
-            // 4. Search Albums
-            val albumsResult = runCatching {
-                searchRepository.searchAlbums(query).firstOrNull() ?: emptyList()
-            }.getOrEmpty()
-
-            // 5. Search Artists
-            val artistsResult = runCatching {
-                searchRepository.searchArtists(query).firstOrNull() ?: emptyList()
-            }.getOrEmpty()
-
-            // 6. Search Playlists
-            val playlistsResult = runCatching {
-                searchRepository.searchPlaylists(query).firstOrNull() ?: emptyList()
-            }.getOrEmpty()
-
-            // 7. Search Podcasts
-            val podcastsResult = runCatching {
-                searchRepository.searchPodcasts(query).firstOrNull() ?: emptyList()
-            }.getOrEmpty()
-
-            // 8. Search suggestions
-            val suggestionsResult = runCatching {
-                searchRepository.searchSuggestions(query).firstOrNull() ?: SearchSuggestions()
-            }.getOrDefault(SearchSuggestions())
-
-            // 9. Mood categories
-            val moodResult = runCatching {
-                searchRepository.moodCategories().firstOrNull() ?: emptyList()
-            }.getOrEmpty()
-
-            // Update UI state on Main dispatcher
-            withContext(Dispatchers.Main) {
-                _searchScreenState = _searchScreenState.copy(
-                    // All search types
-                    top = allResult?.takeIf { it.tracks.isNotEmpty() },
-                    topSongs = allResult?.topSongs?.take(3) ?: emptyList(),
-                    searchSongsResult = songsResult,
-                    searchVideosResult = videosResult,
-                    searchAlbumsResult = albumsResult,
-                    searchArtistsResult = artistsResult,
-                    searchPlaylistsResult = playlistsResult,
-                    searchPodcastsResult = podcastsResult,
-                    suggestQueries = suggestionsResult.queries,
-                    suggestYTItems = suggestionsResult.items,
-
-                    // Track loaded types for caching
-                    loadedCategories = mutableSetOf()
-                )
-
-                _searchScreenUIState = sealedclass SearchScreenUIState.Success
-            }
+            _searchScreenState.value = _searchScreenState.value.copy(
+                top = all.top,
+                topSongs = all.topSongs.take(3).ifEmpty { songs.take(3) },
+                searchSongsResult = songs.ifEmpty { all.songs },
+                searchVideosResult = videos.ifEmpty { all.videos },
+                searchAlbumsResult = all.albums,
+                searchArtistsResult = all.artists,
+                searchPlaylistsResult = all.playlists,
+            )
+            _searchScreenUIState.value = SearchScreenUIState.Success
         }
     }
 
     /** Filter search results to a specific type - mirrors Limusic's setSearchType */
     fun setSearchType(type: SearchType) {
-        _searchScreenState = _searchScreenState.copy(searchType = type)
+        _searchScreenState.value = _searchScreenState.value.copy(searchType = type)
+        // Category loading is triggered by the UI with the current query.
+    }
+
+    /** Load the results for one category tab when it is first shown. */
+    fun loadCategory(type: SearchType, query: String) {
+        val q = query.trim()
+        if (q.isEmpty()) return
+        val key = "$q|${type.name}"
+        if (_searchScreenState.value.loadedCategories.contains(key)) return
+
+        categoryJob?.cancel()
+        _searchScreenUIState.value = SearchScreenUIState.CategoryLoading
+        categoryJob = viewModelScope.launch {
+            val cards = when (type) {
+                SearchType.ALBUMS -> runCatching { searchRepository.searchAlbums(q).first() }.getOrDefault(emptyList())
+                SearchType.ARTISTS -> runCatching { searchRepository.searchArtists(q).first() }.getOrDefault(emptyList())
+                SearchType.PLAYLISTS -> runCatching { searchRepository.searchPlaylists(q).first() }.getOrDefault(emptyList())
+                SearchType.PODCASTS -> runCatching { searchRepository.searchPodcasts(q).first() }.getOrDefault(emptyList())
+                else -> emptyList()
+            }
+            val state = _searchScreenState.value
+            val loaded = state.loadedCategories.toMutableSet().apply { add(key) }
+            _searchScreenState.value = when (type) {
+                SearchType.ALBUMS -> state.copy(searchAlbumsResult = cards, loadedCategories = loaded)
+                SearchType.ARTISTS -> state.copy(searchArtistsResult = cards, loadedCategories = loaded)
+                SearchType.PLAYLISTS -> state.copy(searchPlaylistsResult = cards, loadedCategories = loaded)
+                SearchType.PODCASTS -> state.copy(searchPodcastsResult = cards, loadedCategories = loaded)
+                else -> state
+            }
+            _searchScreenUIState.value = SearchScreenUIState.Success
+        }
+    }
+
+    /** Live suggestions while typing, debounced like the old screen. */
+    fun suggest(query: String) {
+        val q = query.trim()
+        suggestJob?.cancel()
+        if (q.isEmpty()) {
+            _searchScreenState.value = _searchScreenState.value.copy(
+                suggestQueries = emptyList(),
+                suggestYTItems = emptyList(),
+            )
+            return
+        }
+        suggestJob = viewModelScope.launch {
+            delay(280)
+            val result = runCatching { searchRepository.searchSuggestions(q).first() }.getOrNull()
+            if (result != null) {
+                _searchScreenState.value = _searchScreenState.value.copy(
+                    suggestQueries = result.queries,
+                    suggestYTItems = result.items,
+                )
+            }
+        }
     }
 
     /** Get filtered results based on current searchType - mirrors Limusic's hasResults()/rowTracks() */
-    fun getFilteredTracks(): List<Track> = when (_searchScreenState.value.searchType) {
-        SearchType.ALL -> {
-            val allSongs = _searchScreenState.value.topSongs +
-                _searchScreenState.value.searchSongsResult.take(5)
-            allSongs.map { it }
+    fun getFilteredTracks(): List<Track> {
+        val state = _searchScreenState.value
+        return when (state.searchType) {
+            SearchType.ALL -> state.topSongs + state.searchSongsResult.take(5)
+            SearchType.SONGS -> state.searchSongsResult
+            SearchType.VIDEOS -> state.searchVideosResult
+            else -> emptyList()
         }
-        SearchType.SONGS -> _searchScreenState.value.searchSongsResult
-        SearchType.VIDEOS -> _searchScreenState.value.searchVideosResult
-        SearchType.ALBUMS -> emptyList() // Display as SearchCard tiles
-        SearchType.ARTISTS -> emptyList() // Display as SearchCard tiles
-        SearchType.PLAYLISTS -> emptyList()
-        SearchType.PODCASTS -> emptyList()
-        else -> emptyList()
     }
 
     /** Insert query into search history */
     fun insertSearchHistory(query: String) {
-        searchHistory[query] = System.currentTimeMillis()
-        if (searchHistory.size > 20) {
-            // Remove oldest
-            val oldest = searchHistory.entries.minBy { it.value }?.key
-            searchHistory.remove(oldest)
-        }
+        val q = query.trim()
+        if (q.isEmpty()) return
+        val current = _searchHistory.value.filterNot { it.equals(q, ignoreCase = true) }
+        _searchHistory.value = (listOf(q) + current).take(20)
     }
 
     /** Get search history */
-    fun getSearchHistory(): List<String> = searchHistory.keys.toList()
+    fun getSearchHistory(): List<String> = _searchHistory.value
 
     /** Clear search history */
     fun clearSearchHistory() {
-        searchHistory.clear()
+        _searchHistory.value = emptyList()
     }
 
     /** Refresh the search - called from pull-to-refresh */
     fun refreshSearch(query: String) {
-        _searchScreenUIState = sealedclass SearchScreenUIState.Loading
+        _searchScreenUIState.value = SearchScreenUIState.Loading
         search(query)
     }
 
@@ -163,7 +158,8 @@ class SearchViewModel(
     sealed class SearchScreenUIState {
         object Empty : SearchScreenUIState()
         object Loading : SearchScreenUIState()
+        object CategoryLoading : SearchScreenUIState()
         object Success : SearchScreenUIState()
-        object Error : SearchScreenUIState()
+        data class Error(val message: String) : SearchScreenUIState()
     }
 }

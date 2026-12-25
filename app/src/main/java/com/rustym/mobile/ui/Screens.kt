@@ -1012,6 +1012,9 @@ private fun SuggestItemRow(
                 Icon(Icons.Filled.SkipNext, "Play next", Modifier.size(18.dp), tint = Dim)
             }
         }
+        if (playable && track.durationSec > 0) {
+            Text(fmtTime(track.durationSec * 1000), color = Dim, style = MaterialTheme.typography.bodySmall)
+        }
         if (playable && onQueue != null) {
             IconButton(onClick = { onQueue(track) }, modifier = Modifier.size(32.dp)) {
                 Icon(Icons.Filled.PlaylistAdd, "Add to queue", Modifier.size(18.dp), tint = Dim)

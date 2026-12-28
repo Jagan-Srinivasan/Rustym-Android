@@ -1304,27 +1304,42 @@ private fun SearchCardTile(
     circular: Boolean = false,
     modifier: Modifier = Modifier,
 ) {
+    // The cover fills the tile width, so the grid looks like YouTube Music instead of
+    // small centred icons with empty space around them.
+    val shape = if (circular) CircleShape else RoundedCornerShape(12.dp)
     Column(
-        modifier.clip(RoundedCornerShape(10.dp)).clickable(onClick = onClick).padding(8.dp),
-        horizontalAlignment = Alignment.CenterHorizontally,
+        modifier.clip(RoundedCornerShape(12.dp)).clickable(onClick = onClick).padding(6.dp),
     ) {
-        Art(card.thumb, 104.dp, corner = if (circular) 52.dp else 10.dp, thumbPx = 240)
+        Box(
+            Modifier.fillMaxWidth().aspectRatio(1f).clip(shape).background(Surface1),
+            contentAlignment = Alignment.Center,
+        ) {
+            if (card.thumb.isBlank()) {
+                Icon(Icons.Filled.MusicNote, null, tint = Dim, modifier = Modifier.size(40.dp))
+            } else {
+                AsyncImage(
+                    model = card.thumb.thumbnailFor(360),
+                    contentDescription = null,
+                    contentScale = ContentScale.Crop,
+                    modifier = Modifier.fillMaxSize(),
+                )
+            }
+        }
         Text(
             card.title,
-            modifier = Modifier.padding(top = 8.dp),
+            modifier = Modifier.padding(top = 8.dp, start = 2.dp, end = 2.dp),
             style = MaterialTheme.typography.titleSmall,
             maxLines = 2,
             overflow = TextOverflow.Ellipsis,
-            textAlign = TextAlign.Center,
         )
         if (card.subtitle.isNotBlank()) {
             Text(
                 card.subtitle,
+                modifier = Modifier.padding(top = 2.dp, start = 2.dp, end = 2.dp),
                 color = Dim,
                 style = MaterialTheme.typography.bodySmall,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
-                textAlign = TextAlign.Center,
             )
         }
     }
@@ -1350,7 +1365,7 @@ private fun SearchShelf(
                 card,
                 { onClick(card) },
                 circular = card.kind == "Artist",
-                modifier = Modifier.width(120.dp),
+                modifier = Modifier.width(132.dp),
             )
         }
     }
@@ -1901,7 +1916,7 @@ fun SearchScreen(vm: PlayerVM, searchVm: SearchViewModel = viewModel()) {
                                     horizontalArrangement = Arrangement.spacedBy(6.dp),
                                 ) {
                                     gridItems(cards.distinctBy { it.kind to it.id }, key = { "${it.kind}-${it.id}" }) { card ->
-                                        SearchCardTile(card, { onCardClick(card) }, circular = card.kind == "Artist")
+                                        SearchCardTile(card, { onCardClick(card) }, circular = card.kind == "Artist", modifier = Modifier.fillMaxWidth())
                                     }
                                 }
                             }
@@ -2005,12 +2020,31 @@ private fun SearchPlaylistOverlay(vm: PlayerVM, onClose: () -> Unit) {
     // Block touches on empty areas so they do not reach the Search screen behind.
     Box(Modifier.fillMaxSize().background(Bg).pointerInput(Unit) { detectTapGestures { } }) {
         Column(Modifier.fillMaxSize()) {
-            Row(Modifier.fillMaxWidth().padding(start = 4.dp, end = 8.dp, top = 8.dp, bottom = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+            Row(Modifier.fillMaxWidth().padding(start = 4.dp, end = 8.dp, top = 8.dp), verticalAlignment = Alignment.CenterVertically) {
                 IconButton(onClick = onClose) { Icon(Icons.Filled.ArrowBack, "Back", Modifier.size(28.dp)) }
-                Column(Modifier.weight(1f)) {
-                    Text(p.title, style = MaterialTheme.typography.titleLarge, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                Text(
+                    if (p.browseId.startsWith("MPRE")) "Album" else "Playlist",
+                    style = MaterialTheme.typography.titleMedium,
+                    modifier = Modifier.weight(1f),
+                )
+            }
+            Row(
+                Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 10.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(16.dp),
+            ) {
+                Box(Modifier.shadow(10.dp, RoundedCornerShape(14.dp)).clip(RoundedCornerShape(14.dp))) {
+                    Art(p.thumb, 104.dp, corner = 14.dp, thumbPx = 360)
+                }
+                Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    Text(
+                        p.title,
+                        style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.Bold),
+                        maxLines = 3,
+                        overflow = TextOverflow.Ellipsis,
+                    )
                     if (p.sub.isNotBlank()) {
-                        Text(p.sub, color = Dim, style = MaterialTheme.typography.bodySmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        Text(p.sub, color = Dim, style = MaterialTheme.typography.bodyMedium, maxLines = 2, overflow = TextOverflow.Ellipsis)
                     }
                 }
             }

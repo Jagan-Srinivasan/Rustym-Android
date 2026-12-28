@@ -21,25 +21,27 @@ object Recommendations {
     private val radioCache = LinkedHashMap<String, Timed<List<Track>>>()
     private val shelfCache = LinkedHashMap<String, Timed<List<Shelf>>>()
 
-    @Synchronized
+    // The lock is only held to read or write the map, never during the network call,
+    // so parallel home discovery requests do not wait for each other.
     private fun cachedRadio(key: String, compute: () -> List<Track>): List<Track> {
         val now = System.currentTimeMillis()
-        val hit = radioCache[key]
-        if (hit != null && now - hit.at < CACHE_TTL_MS) return hit.value
+        synchronized(this) { radioCache[key]?.let { if (now - it.at < CACHE_TTL_MS) return it.value } }
         val value = compute()
-        radioCache[key] = Timed(now, value)
-        while (radioCache.size > 64) radioCache.remove(radioCache.keys.first())
+        synchronized(this) {
+            radioCache[key] = Timed(now, value)
+            while (radioCache.size > 64) radioCache.remove(radioCache.keys.first())
+        }
         return value
     }
 
-    @Synchronized
     private fun cachedShelves(key: String, compute: () -> List<Shelf>): List<Shelf> {
         val now = System.currentTimeMillis()
-        val hit = shelfCache[key]
-        if (hit != null && now - hit.at < CACHE_TTL_MS) return hit.value
+        synchronized(this) { shelfCache[key]?.let { if (now - it.at < CACHE_TTL_MS) return it.value } }
         val value = compute()
-        shelfCache[key] = Timed(now, value)
-        while (shelfCache.size > 16) shelfCache.remove(shelfCache.keys.first())
+        synchronized(this) {
+            shelfCache[key] = Timed(now, value)
+            while (shelfCache.size > 16) shelfCache.remove(shelfCache.keys.first())
+        }
         return value
     }
 

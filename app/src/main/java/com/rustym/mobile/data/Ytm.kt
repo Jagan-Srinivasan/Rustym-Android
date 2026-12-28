@@ -238,8 +238,14 @@ object Ytm {
         if (dur == null) {
             dur = parseDur(runsText(ptr(r, "fixedColumns", 0, "musicResponsiveListItemFixedColumnRenderer", "text")))
         }
-        return Track(vid, title, artist, thumbOf(r), dur ?: 0L)
+        // Album pages list songs without a thumbnail; build the standard YouTube image URL
+        // from the video id so every row still shows cover art.
+        val thumb = thumbOf(r).ifEmpty { ytThumb(vid) }
+        return Track(vid, title, artist, thumb, dur ?: 0L)
     }
+
+    private fun ytThumb(videoId: String): String =
+        if (videoId.length == 11) "https://i.ytimg.com/vi/$videoId/mqdefault.jpg" else ""
 
     private fun tracksIn(n: Any?): List<Track> =
         findAll(n, "musicResponsiveListItemRenderer").mapNotNull { (it as? JSONObject)?.let(::trackFromRow) }
@@ -637,7 +643,8 @@ object Ytm {
         var cur = resp
         var tok = nextToken(cur)
         var page = 0
-        while (page < 2 && tok != null) {
+        // One extra page is enough for the home shelves; more pages only delay the first paint.
+        while (page < 1 && tok != null) {
             val more = continuation(tok)
             shelves += carouselShelves(more)
             tok = nextToken(more)
@@ -690,7 +697,7 @@ object Ytm {
             if (runs != null) for (i in 0 until runs.length()) plain.append(runs.optJSONObject(i)?.optString("text").orEmpty())
             val artist = artistFromPlain(plain.toString())
             val dur = parseDur(runsText(r.optJSONObject("lengthText"))) ?: 0L
-            out += Track(id, title, artist, thumbOf(r), dur)
+            out += Track(id, title, artist, thumbOf(r).ifEmpty { ytThumb(id) }, dur)
         }
         return out.distinctBy { it.id }
     }
@@ -713,7 +720,7 @@ object Ytm {
                             val tt = runsText(two.optJSONObject("title"))
                             if (tt.isNotEmpty()) {
                                 val sub = runsText(two.optJSONObject("subtitle"))
-                                tracks += Track(vid, tt, artistFromPlain(sub), thumbOf(two), 0L)
+                                tracks += Track(vid, tt, artistFromPlain(sub), thumbOf(two).ifEmpty { ytThumb(vid) }, 0L)
                             }
                         }
                     }

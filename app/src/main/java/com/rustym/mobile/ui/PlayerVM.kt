@@ -18,6 +18,7 @@ import androidx.media3.session.MediaController
 import androidx.media3.session.SessionToken
 import com.rustym.mobile.data.Account
 import com.rustym.mobile.data.Auth
+import com.rustym.mobile.data.HomeCache
 import com.rustym.mobile.data.Library
 import com.rustym.mobile.data.PlaylistCard
 import com.rustym.mobile.data.Shelf
@@ -241,6 +242,13 @@ class PlayerVM(app: Application) : AndroidViewModel(app) {
                         }
                         .onFailure { if (it.message.orEmpty().contains("sign in again")) signOut() }
                 }
+            }
+            // Show the last saved Home page at once, then refresh it in the background.
+            val cached = HomeCache.load(getApplication(), Auth.loggedIn, homeMood)
+            if (cached != null && homePicks == null) {
+                homePicks = cached.picks
+                homeShelves = cached.shelves
+                if (homeTrending.isNullOrEmpty()) homeTrending = cached.trending.takeIf { it.isNotEmpty() }
             }
             // Wait for the session to be known so the first load uses the right source, then load
             // home exactly once for this app open.
@@ -1064,6 +1072,7 @@ class PlayerVM(app: Application) : AndroidViewModel(app) {
         if (force) homeJob?.cancel() else if (homeLoadStarted) return
         homeLoadStarted = true
         val mood = homeMood
+        val signedIn = Auth.loggedIn
         val seeds = (recent + topPlayed.map { it.first }).distinctBy { it.id }.take(4)
         val refreshTrending = homeTrending.isNullOrEmpty() || force
         val previousPicks = homePicks
@@ -1076,7 +1085,12 @@ class PlayerVM(app: Application) : AndroidViewModel(app) {
                         Yt.search(pickTrendingQuery()).distinctBy { it.id }.shuffled().take(20)
                     }.getOrNull()
                 }
-                if (!trend.isNullOrEmpty()) homeTrending = trend
+                if (!trend.isNullOrEmpty()) {
+                    homeTrending = trend
+                    homePicks?.let { picks ->
+                        HomeCache.save(getApplication(), signedIn, mood, picks, homeShelves.orEmpty(), trend)
+                    }
+                }
             }
         }
         homeJob = viewModelScope.launch {
@@ -1087,14 +1101,20 @@ class PlayerVM(app: Application) : AndroidViewModel(app) {
             }
             val primary = withContext(Dispatchers.IO) {
                 runCatching {
-                    if (Auth.loggedIn) {
-                        val res = Ytm.home().filter { it.tracks.isNotEmpty() }
-                        // Mood chips work when signed in too: search that mood on YouTube Music.
+                    if (signedIn) {
+                        // Mood chips work when signed in too: search that mood on YouTube Music,
+                        // at the same time as the home feed so neither waits for the other.
                         val moodQuery = if (mood == "All") null else pickMoodQueries(mood, 1).firstOrNull()
-                        val moodTracks = if (moodQuery == null) emptyList() else {
-                            runCatching { Ytm.search(moodQuery) }.getOrDefault(emptyList())
-                                .distinctBy { it.id }.shuffled().take(24)
+                        coroutineScope {
+                        val homeDeferred = async { Ytm.home() }
+                        val moodDeferred = moodQuery?.let { q ->
+                            async {
+                                runCatching { Ytm.search(q) }.getOrDefault(emptyList())
+                                    .distinctBy { it.id }.shuffled().take(24)
+                            }
                         }
+                        val res = homeDeferred.await().filter { it.tracks.isNotEmpty() }
+                        val moodTracks = moodDeferred?.await().orEmpty()
                         if (moodTracks.isNotEmpty()) {
                             val quickIds = moodTracks.map { it.id }.toSet()
                             Pair(
@@ -1110,6 +1130,7 @@ class PlayerVM(app: Application) : AndroidViewModel(app) {
                                 quickTracks,
                                 Recommendations.dedupeShelves(rest, excludeIds = quickIds, maxShelves = 5, perShelf = 12),
                             )
+                        }
                         }
                     } else {
                         val queries = pickMoodQueries(mood, 3)
@@ -1142,42 +1163,61 @@ class PlayerVM(app: Application) : AndroidViewModel(app) {
             homePicks = primary.first
             homeShelves = primary.second
             homeRefreshing = false
+            HomeCache.save(getApplication(), signedIn, mood, primary.first, primary.second, homeTrending.orEmpty())
 
-            // Deferred discovery keeps the first populated frame quick. It is still part of this
-            // single load, so leaving and reopening the Home tab cannot start it again.
-            delay(600)
+            // Discovery stays part of the same single load, so leaving and reopening the Home
+            // tab cannot start it again. All its network work runs at the same time.
             val extra = withContext(Dispatchers.IO) {
                 val moodQueries = pickMoodQueries(mood, 3)
                 val discovered = runCatching {
-                    val because = Recommendations.becauseShelves(seeds.shuffled(), maxShelves = 2, perShelf = 8)
-                    val mixes = moodQueries.take(2).mapNotNull { q ->
-                        Recommendations.playlistShelves("$q playlist mixes", maxPlaylists = 1, perPlaylist = 10).firstOrNull()
-                    }
-                    val fresh = runCatching {
-                        val q = moodQueries.lastOrNull() ?: (HomeMoods[mood] ?: "new music")
-                        val t = Yt.search(q).distinctBy { it.id }.shuffled().take(12)
-                        if (t.isEmpty()) null else Shelf(if (mood == "All") "Discover something new" else "$mood picks for you", t)
-                    }.getOrNull()
-                    val artistShelf = runCatching {
-                        val seed = seeds.shuffled().firstOrNull { !it.isLocal && it.artist.isNotBlank() }
-                        if (seed == null) null else {
-                            val t = Yt.search("${seed.artist} mix songs").filterNot { it.id == seed.id }
-                                .distinctBy { it.id }.shuffled().take(10)
-                            if (t.isEmpty()) null else Shelf("More like ${seed.artist}", t)
+                    coroutineScope {
+                        val because = async {
+                            runCatching { Recommendations.becauseShelves(seeds.shuffled(), maxShelves = 2, perShelf = 8) }
+                                .getOrDefault(emptyList())
                         }
-                    }.getOrNull()
-                    listOfNotNull(fresh, artistShelf) + because + mixes
+                        val mixes = async {
+                            moodQueries.take(2).map { q ->
+                                async {
+                                    runCatching {
+                                        Recommendations.playlistShelves("$q playlist mixes", maxPlaylists = 1, perPlaylist = 10).firstOrNull()
+                                    }.getOrNull()
+                                }
+                            }.awaitAll().filterNotNull()
+                        }
+                        val fresh = async {
+                            runCatching {
+                                val q = moodQueries.lastOrNull() ?: (HomeMoods[mood] ?: "new music")
+                                val t = Yt.search(q).distinctBy { it.id }.shuffled().take(12)
+                                if (t.isEmpty()) null else Shelf(if (mood == "All") "Discover something new" else "$mood picks for you", t)
+                            }.getOrNull()
+                        }
+                        val artistShelf = async {
+                            runCatching {
+                                val seed = seeds.shuffled().firstOrNull { !it.isLocal && it.artist.isNotBlank() }
+                                if (seed == null) null else {
+                                    val t = Yt.search("${seed.artist} mix songs").filterNot { it.id == seed.id }
+                                        .distinctBy { it.id }.shuffled().take(10)
+                                    if (t.isEmpty()) null else Shelf("More like ${seed.artist}", t)
+                                }
+                            }.getOrNull()
+                        }
+                        listOfNotNull(fresh.await(), artistShelf.await()) + because.await() + mixes.await()
+                    }
                 }.getOrDefault(emptyList())
                 discovered
             }
             ensureActive()
             val quickIds = homePicks.orEmpty().map { it.id }.toSet()
-            homeShelves = Recommendations.dedupeShelves(
+            val merged = Recommendations.dedupeShelves(
                 homeShelves.orEmpty() + extra,
                 excludeIds = quickIds,
                 maxShelves = 8,
                 perShelf = 12,
             )
+            homeShelves = merged
+            homePicks?.let { picks ->
+                HomeCache.save(getApplication(), signedIn, mood, picks, merged, homeTrending.orEmpty())
+            }
         }
     }
 

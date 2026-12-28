@@ -1,63 +1,28 @@
-# Rustym v1.1.8 🎵
+# Rustym v1.1.9 🎵
 
-**New in this fixed v1.1.8: the app opens again, albums look right, Home loads much faster, and Library can import YouTube playlists.**
-
----
-
-## 🛠️ Launch crash fix
-
-- **App opens again:** The first v1.1.8 build crashed at startup on some phones. The cause was reading the imported-playlist list before it existed. It now loads at the right time. Install this build over any earlier version.
+**This release removes the in-app APK installer to address Google Play Protect warnings. Music playback and all other features are unchanged.**
 
 ---
 
-## 💿 Albums and thumbnails
+## 🛡️ Safer updates
 
-- **Album covers everywhere:** Songs opened from an album now show their cover image in the song list. YouTube Music sends no per-song image for album tracks, so Rustym builds it from the song ID.
-- **Better album grid:** Album and playlist cards in Search now have covers that fill the tile width, with titles under the cover.
-- **Album page header:** The opened album page now shows the cover, title and artist at the top.
-
----
-
-## ⚡ Faster Home
-
-- **Opens with content:** Home saves your last picks, shelves and Trending on the phone, so they show at once on the next app open. Fresh content loads in the background.
-- **More parallel work:** Mood search, the home feed and discovery shelves now load at the same time instead of one after another.
-- **Less waiting:** One extra home page request was removed, and the recommendation cache no longer holds a lock during network calls.
+- **No in-app APK installs:** Rustym no longer downloads or installs update APKs itself. The app no longer asks for the "install unknown apps" permission. This removes the install-package permissions and installer code that Play Protect treats as risky for apps from outside the Play Store.
+- **Updates still work:** Rustym still checks GitHub for new releases. When one is found, the update dialog opens the GitHub release page in your browser. Your browser downloads `Rustym.apk`, and Android's installer scans it with Play Protect and asks you to confirm.
+- **Settings → App updates:** The switch is now called **Auto-check for updates**. It checks GitHub at startup and when the app returns to the screen. The **Check for updates** button still works.
 
 ---
 
-## 🔎 Search
+## ✅ Unchanged
 
-- **New tab order:** All → Songs → Playlists → Videos → Albums → Artists → Podcasts.
-
----
-
-## 🎧 Sound effects
-
-- **One 8D effect:** The five 8D style chips are gone. Rustym now uses one best 8D effect: an 8-second orbit around your head with equal-power panning, a small ear-to-ear delay, soft high-cut on the far ear and light room reverb.
-- **More room for the equalizer:** The Sound effects card is now larger and scrolls inside, so the equalizer sliders have enough space.
-
----
-
-## 📚 Library playlists
-
-- **Import YouTube playlist:** A new card in Library → Playlists reads a YouTube or YouTube Music playlist link and saves the songs on this device.
-- **Share and delete:** Imported playlists now have Share and Delete buttons, and the opened playlist header has them too. Imported playlists remember their original link for sharing.
-- **YouTube Music playlists:** Share and Remove buttons were added. Remove deletes a playlist you own, or removes a saved one from your library.
-
----
-
-## 👋 Adaptive Home greeting
-
-- **Long names fit:** The "Hi, name" greeting shrinks its font, wraps to two rows, or uses your first name so it stays inside the same title space.
+- Streaming and playback, local music, playlists, search, lyrics, sound effects and Google sign-in are the same as v1.1.8.
 
 ---
 
 ## 📲 Install
 
-1. Download **Rustym.apk** below and install it (allow "Install unknown apps" once).
-2. Future updates can install from Settings → App updates → **Auto-update & install**.
+1. Download **Rustym.apk** below and install it (allow "Install unknown apps" for your browser or file manager once).
+2. Future updates: open the update dialog, tap **Open release page**, download the new APK in your browser and install it.
 
 ---
 
-**Full changelog:** https://github.com/Jagan-Srinivasan/Rustym-Android/compare/v1.1.7...v1.1.8
+**Full changelog:** https://github.com/Jagan-Srinivasan/Rustym-Android/compare/v1.1.8...v1.1.9

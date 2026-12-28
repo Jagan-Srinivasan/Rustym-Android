@@ -172,11 +172,19 @@ import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.foundation.layout.BoxScope
+import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.text.TextMeasurer
+import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.Constraints
+import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.TextUnit
+import androidx.compose.ui.unit.isSpecified
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -236,9 +244,7 @@ fun HomeScreen(vm: PlayerVM, onLogin: () -> Unit, onOpenSettings: () -> Unit = {
         item {
             Row(Modifier.fillMaxWidth().padding(start = 16.dp, end = 12.dp, top = 24.dp), verticalAlignment = Alignment.CenterVertically) {
                 Column(Modifier.weight(1f)) {
-                    val first = vm.account?.name?.takeIf { it != "Signed in" }?.substringBefore(' ')
-                    Text(if (first != null) "Hi, $first" else "Rustym",
-                        style = MaterialTheme.typography.headlineMedium, color = tint)
+                    GreetingTitle(vm.account?.name, tint)
                     Text(
                         when (java.util.Calendar.getInstance().get(java.util.Calendar.HOUR_OF_DAY)) {
                             in 5..11 -> "Good morning. Start the day with music."
@@ -398,6 +404,78 @@ fun HomeScreen(vm: PlayerVM, onLogin: () -> Unit, onOpenSettings: () -> Unit = {
     }
 }
 
+
+/** Greeting that shrinks the user name to fit: one line, then two lines in the same height, then first name only. */
+@Composable
+private fun GreetingTitle(name: String?, tint: Color) {
+    val base = MaterialTheme.typography.headlineMedium
+    val density = LocalDensity.current
+    val measurer = rememberTextMeasurer()
+    val titleHeight = if (base.lineHeight.isSpecified) base.lineHeight else base.fontSize * 1.25f
+    val userName = name?.trim()?.takeIf { it.isNotEmpty() && it != "Signed in" }
+    BoxWithConstraints(Modifier.fillMaxWidth().height(titleHeight)) {
+        val maxWidthPx = constraints.maxWidth
+        val maxHeightPx = with(density) { titleHeight.toPx() }
+        val layout = remember(userName, maxWidthPx, maxHeightPx, base, density) {
+            resolveGreeting(userName, maxWidthPx, maxHeightPx, base, measurer, density)
+        }
+        Text(
+            layout.text,
+            style = layout.style,
+            color = tint,
+            maxLines = layout.maxLines,
+            softWrap = layout.maxLines > 1,
+            overflow = TextOverflow.Ellipsis,
+        )
+    }
+}
+
+private data class GreetingLayout(val text: String, val style: TextStyle, val maxLines: Int)
+
+private fun resolveGreeting(
+    name: String?,
+    maxWidthPx: Int,
+    maxHeightPx: Float,
+    base: TextStyle,
+    measurer: TextMeasurer,
+    density: Density,
+): GreetingLayout {
+    if (name == null) return GreetingLayout("Rustym", base, 1)
+    val full = "Hi, $name"
+    val short = "Hi, ${name.substringBefore(' ')}"
+    val unitHeight = base.lineHeight
+    fun oneLine(text: String, scale: Float): GreetingLayout? {
+        val style = base.copy(fontSize = base.fontSize * scale, lineHeight = unitHeight * scale)
+        val result = measurer.measure(AnnotatedString(text), style = style, maxLines = 1, softWrap = false, density = density)
+        return if (result.size.width <= maxWidthPx) GreetingLayout(text, style, 1) else null
+    }
+    fun twoLines(text: String, scale: Float): GreetingLayout? {
+        // Two rows share the single-line height: each row gets half of it.
+        val style = base.copy(fontSize = base.fontSize * scale, lineHeight = unitHeight * 0.5f)
+        val result = measurer.measure(
+            AnnotatedString(text),
+            style = style,
+            maxLines = 2,
+            softWrap = true,
+            overflow = TextOverflow.Ellipsis,
+            constraints = Constraints(maxWidth = maxWidthPx, maxHeight = maxHeightPx.toInt()),
+            density = density,
+        )
+        return if (!result.hasVisualOverflow && result.lineCount <= 2) GreetingLayout(text, style, 2) else null
+    }
+    // 1. Full name on one line, shrinking the font as needed.
+    for (scale in listOf(1f, 0.92f, 0.84f, 0.78f, 0.72f)) oneLine(full, scale)?.let { return it }
+    // 2. Full name in two rows, smaller font, inside the same title height.
+    for (scale in listOf(0.62f, 0.56f, 0.50f, 0.45f)) twoLines(full, scale)?.let { return it }
+    // 3. Name still too long: first name alone, with the same fitting steps.
+    if (short != full) {
+        for (scale in listOf(1f, 0.92f, 0.84f, 0.78f, 0.72f)) oneLine(short, scale)?.let { return it }
+        for (scale in listOf(0.62f, 0.56f, 0.50f, 0.45f)) twoLines(short, scale)?.let { return it }
+    }
+    // 4. Last resort: first name on one line, ellipsis if a single word is still too wide.
+    val fallback = base.copy(fontSize = base.fontSize * 0.72f, lineHeight = unitHeight * 0.72f)
+    return GreetingLayout(short, fallback, 1)
+}
 
 /** Rounded "Liked songs" tile with the signature gradient heart artwork. */
 @Composable

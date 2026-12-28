@@ -126,6 +126,7 @@ import androidx.compose.material3.Divider
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ElevatedCard
+import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.CenterAlignedTopAppBar
@@ -205,7 +206,6 @@ import com.rustym.mobile.Updater
 import com.rustym.mobile.data.Track
 import com.rustym.mobile.playback.AudioCache
 import com.rustym.mobile.playback.AudioFx
-import com.rustym.mobile.playback.EightDStyle
 import com.rustym.mobile.data.SearchAll
 import com.rustym.mobile.data.SearchCard
 import com.rustym.mobile.data.Yt
@@ -3029,56 +3029,33 @@ fun SoundControls() {
             }
             Switch(checked = AudioFx.eightD, onCheckedChange = { AudioFx.set8D(it) })
         }
-        if (AudioFx.eightD) {
-            Text(
-                "8D style",
-                color = Dim,
-                style = MaterialTheme.typography.bodySmall,
-                modifier = Modifier.padding(top = 6.dp, bottom = 4.dp),
-            )
-            Row(
-                Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-            ) {
-                EightDStyle.entries.forEach { style ->
-                    FilterChip(
-                        selected = AudioFx.eightDStyle == style,
-                        onClick = { AudioFx.set8DStyle(style) },
-                        label = { Text(style.label, style = MaterialTheme.typography.labelMedium) },
-                        colors = FilterChipDefaults.filterChipColors(
-                            containerColor = Surface2,
-                            labelColor = MaterialTheme.colorScheme.onBackground,
-                            selectedContainerColor = Accent,
-                            selectedLabelColor = OnAccent,
-                        ),
-                        border = null,
-                    )
-                }
-            }
-        }
     }
 }
 
 @Composable
 private fun SoundFxDialog(onDismiss: () -> Unit) {
-    AlertDialog(
-        onDismissRequest = onDismiss,
-        // Wide dialog: the 5-band equalizer needs more horizontal room than the
-        // platform default dialog width gives it.
-        properties = DialogProperties(usePlatformDefaultWidth = false),
-        title = { Text("Sound effects") },
-        text = {
-            Column(
-                Modifier
-                    .fillMaxWidth(0.92f)
-                    .verticalScroll(rememberScrollState())
-                    .heightIn(max = 520.dp)
-            ) {
-                SoundControls()
+    // Full custom dialog instead of AlertDialog, so the equalizer and sliders get
+    // enough width and height on every screen size. The content scrolls inside.
+    Dialog(onDismissRequest = onDismiss, properties = DialogProperties(usePlatformDefaultWidth = false)) {
+        Surface(
+            shape = RoundedCornerShape(24.dp),
+            color = MaterialTheme.colorScheme.surface,
+            tonalElevation = 6.dp,
+            modifier = Modifier.fillMaxWidth(0.94f).fillMaxHeight(0.88f),
+        ) {
+            Column(Modifier.fillMaxSize().padding(horizontal = 20.dp, vertical = 14.dp)) {
+                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                    Text("Sound effects", style = MaterialTheme.typography.headlineSmall, modifier = Modifier.weight(1f))
+                    TextButton(onClick = onDismiss) { Text("Done", color = Accent) }
+                }
+                Column(
+                    Modifier.fillMaxWidth().weight(1f).verticalScroll(rememberScrollState()).padding(top = 4.dp),
+                ) {
+                    SoundControls()
+                }
             }
-        },
-        confirmButton = { TextButton(onClick = onDismiss) { Text("Done", color = Accent) } },
-    )
+        }
+    }
 }
 
 /** First-run coach marks for the new Now Playing gestures (once per app version). */

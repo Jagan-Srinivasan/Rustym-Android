@@ -54,10 +54,10 @@ data class SearchScreenState(
 enum class SearchType(val label: String) {
     ALL("All"),
     SONGS("Songs"),
+    PLAYLISTS("Playlists"),
     VIDEOS("Videos"),
     ALBUMS("Albums"),
     ARTISTS("Artists"),
-    PLAYLISTS("Playlists"),
     PODCASTS("Podcasts");
 
     /** Grid column count matching Limusic's SearchType.gridColumns(wide). */

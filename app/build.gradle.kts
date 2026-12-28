@@ -12,7 +12,7 @@ android {
         applicationId = "com.rustym.mobile"
         minSdk = 26          // Android 8.0+ : covers practically every phone in use
         targetSdk = 36
-        versionCode = 120
+        versionCode = 118
         versionName = "1.1.8"
         // No native code anywhere, so a single APK runs on every CPU (arm64, armv7, x86, x86_64).
     }

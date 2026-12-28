@@ -198,6 +198,7 @@ import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import coil.compose.AsyncImage
+import com.rustym.mobile.data.PlaylistCard
 import com.rustym.mobile.data.SearchScreenState
 import com.rustym.mobile.data.SearchType
 import com.rustym.mobile.data.SearchViewModel
@@ -2111,10 +2112,12 @@ private fun LibTabCard(label: String, icon: ImageVector, sub: String, selected: 
 
 @Composable
 fun LibraryScreen(vm: PlayerVM) {
+    val context = LocalContext.current
     var tabIndex by rememberSaveable { mutableIntStateOf(0) }
     val entries = allLibTabs
     val tab = entries[tabIndex.coerceIn(0, entries.size - 1)]
     var pendingDelete by remember { mutableStateOf<String?>(null) }
+    var pendingYtDelete by remember { mutableStateOf<PlaylistCard?>(null) }
 
     LaunchedEffect(tab, vm.account) {
         if (tab == LibTabFavourites) vm.loadLiked()
@@ -2159,8 +2162,10 @@ fun LibraryScreen(vm: PlayerVM) {
                     Column(Modifier.fillMaxSize()) {
                         Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(horizontal = 8.dp)) {
                             IconButton(onClick = vm::closeLocalPlaylist) { Icon(Icons.Filled.KeyboardArrowDown, "Back", Modifier.rotate(90f)) }
-                            Text(vm.localOpenedName.orEmpty(), maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.titleMedium)
-                            Spacer(Modifier.weight(1f))
+                            Text(vm.localOpenedName.orEmpty(), maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.titleMedium, modifier = Modifier.weight(1f))
+                            IconButton(onClick = { shareLocalPlaylist(context, vm, vm.localOpenedName.orEmpty()) }) {
+                                Icon(Icons.Filled.Share, "Share playlist", tint = Dim)
+                            }
                             IconButton(onClick = { pendingDelete = vm.localOpenedName.orEmpty() }) {
                                 Icon(Icons.Filled.Delete, "Delete playlist", tint = Dim)
                             }
@@ -2168,18 +2173,24 @@ fun LibraryScreen(vm: PlayerVM) {
                         TrackList(vm, vm.localOpenedTracks, "No songs from this playlist matched - try another.")
                     }
                 }
-                vm.account == null -> SpotifyPlaylistsView(vm, signedIn = false, onDeleteRequest = { pendingDelete = it })
+                vm.account == null -> SpotifyPlaylistsView(vm, signedIn = false, onDeleteRequest = { pendingDelete = it }, onYtDeleteRequest = { pendingYtDelete = it }, onShareLocal = { shareLocalPlaylist(context, vm, it) })
                 vm.openedPlaylist != null -> {
                     val p = vm.openedPlaylist!!
                     Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(horizontal = 8.dp)) {
                         IconButton(onClick = vm::closePlaylist) { Icon(Icons.Filled.KeyboardArrowDown, "Back", Modifier.rotate(90f)) }
-                        Text(p.title, maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.titleMedium)
+                        Text(p.title, maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.titleMedium, modifier = Modifier.weight(1f))
+                        IconButton(onClick = { shareYoutubePlaylist(context, p) }) {
+                            Icon(Icons.Filled.Share, "Share playlist", tint = Dim)
+                        }
+                        IconButton(onClick = { pendingYtDelete = p }) {
+                            Icon(Icons.Filled.Delete, "Remove playlist", tint = Dim)
+                        }
                     }
                     YtState(vm, vm.openedTracks, retry = { vm.openPlaylist(p) }) { list ->
                         TrackList(vm, list, "This playlist is empty.", sourceId = p.browseId, sourceName = p.title)
                     }
                 }
-                else -> SpotifyPlaylistsView(vm, signedIn = true, onDeleteRequest = { pendingDelete = it })
+                else -> SpotifyPlaylistsView(vm, signedIn = true, onDeleteRequest = { pendingDelete = it }, onYtDeleteRequest = { pendingYtDelete = it }, onShareLocal = { shareLocalPlaylist(context, vm, it) })
             }
         }
     }
@@ -2196,29 +2207,96 @@ fun LibraryScreen(vm: PlayerVM) {
             dismissButton = { TextButton(onClick = { pendingDelete = null }) { Text("Cancel", color = Dim) } },
         )
     }
+    pendingYtDelete?.let { card ->
+        AlertDialog(
+            onDismissRequest = { pendingYtDelete = null },
+            title = { Text("Remove playlist?") },
+            text = { Text("\"${card.title}\" will be deleted from your YouTube Music library if you own it, or removed from your library if it is saved from someone else.") },
+            confirmButton = {
+                TextButton(onClick = { vm.deleteYoutubePlaylist(card); pendingYtDelete = null }) {
+                    Text("Remove", color = Accent)
+                }
+            },
+            dismissButton = { TextButton(onClick = { pendingYtDelete = null }) { Text("Cancel", color = Dim) } },
+        )
+    }
 }
 
-/** Import-from-Spotify card + locally imported playlists (+ YT playlists when signed in). */
+/** Builds the text to share for an imported playlist: its original link, or its song list. */
+private fun shareLocalPlaylist(context: android.content.Context, vm: PlayerVM, name: String) {
+    val url = vm.localPlaylistUrl(name)
+    val tracks = vm.localPlaylists.firstOrNull { it.first == name }?.second.orEmpty()
+    val text = if (url.isNotBlank()) {
+        "$name\n$url"
+    } else {
+        buildString {
+            append(name).append('\n')
+            tracks.take(50).forEach { t ->
+                append(t.title)
+                if (t.artist.isNotBlank()) append(" — ${t.artist}")
+                if (!t.isLocal) append("\n${com.rustym.mobile.data.WATCH_URL}${t.id}")
+                append('\n')
+            }
+        }
+    }
+    val send = Intent(Intent.ACTION_SEND).apply {
+        type = "text/plain"
+        putExtra(Intent.EXTRA_TEXT, text)
+    }
+    runCatching { context.startActivity(Intent.createChooser(send, "Share playlist")) }
+}
+
+/** Shares a YouTube Music playlist link. */
+private fun shareYoutubePlaylist(context: android.content.Context, c: PlaylistCard) {
+    val id = c.browseId.removePrefix("VL")
+    val url = if (c.browseId.startsWith("MPRE")) "https://music.youtube.com/playlist?list=${c.browseId}"
+    else "https://music.youtube.com/playlist?list=$id"
+    val send = Intent(Intent.ACTION_SEND).apply {
+        type = "text/plain"
+        putExtra(Intent.EXTRA_SUBJECT, c.title)
+        putExtra(Intent.EXTRA_TEXT, "${c.title}\n$url")
+    }
+    runCatching { context.startActivity(Intent.createChooser(send, "Share playlist")) }
+}
+
+/** Import cards (Spotify + YouTube) and locally imported playlists (+ YT playlists when signed in). */
 @Composable
-private fun SpotifyPlaylistsView(vm: PlayerVM, signedIn: Boolean, onDeleteRequest: (String) -> Unit) {
+private fun SpotifyPlaylistsView(
+    vm: PlayerVM,
+    signedIn: Boolean,
+    onDeleteRequest: (String) -> Unit,
+    onYtDeleteRequest: (PlaylistCard) -> Unit,
+    onShareLocal: (String) -> Unit,
+) {
+    val context = LocalContext.current
     LazyColumn(Modifier.fillMaxSize()) {
         item { SpotifyImportCard(vm) }
+        item { YouTubeImportCard(vm) }
         if (vm.localPlaylists.isNotEmpty()) {
             item { SectionTitle("Your imported playlists") }
             items(vm.localPlaylists, key = { it.first }) { (name, tracks) ->
+                val source = vm.localPlaylistSource(name)
+                val origin = when (source) {
+                    "Spotify" -> " · imported from Spotify"
+                    "YouTube" -> " · imported from YouTube"
+                    else -> ""
+                }
                 Row(
                     Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp)
                         .clip(RoundedCornerShape(16.dp)).background(Surface1)
                         .clickable { vm.openLocalPlaylist(name) }.padding(10.dp),
-                    verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp),
+                    verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp),
                 ) {
                     Icon(Icons.Filled.QueueMusic, null, Modifier.size(40.dp), tint = Accent)
-                    Column(Modifier.weight(1f)) {
+                    Column(Modifier.weight(1f).padding(start = 6.dp)) {
                         Text(name, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                        Text("${tracks.size} songs · imported from Spotify", color = Dim, maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.bodySmall)
+                        Text("${tracks.size} songs$origin", color = Dim, maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.bodySmall)
+                    }
+                    IconButton(onClick = { onShareLocal(name) }) {
+                        Icon(Icons.Filled.Share, "Share playlist", tint = Dim)
                     }
                     IconButton(onClick = { onDeleteRequest(name) }) {
-                        Icon(Icons.Filled.Delete, "Delete", tint = Dim)
+                        Icon(Icons.Filled.Delete, "Delete playlist", tint = Dim)
                     }
                 }
             }
@@ -2239,9 +2317,15 @@ private fun SpotifyPlaylistsView(vm: PlayerVM, signedIn: Boolean, onDeleteReques
                                 verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp),
                             ) {
                                 Art(c.thumb, 52.dp)
-                                Column {
+                                Column(Modifier.weight(1f)) {
                                     Text(c.title, maxLines = 1, overflow = TextOverflow.Ellipsis)
                                     Text(c.sub, color = Dim, maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.bodySmall)
+                                }
+                                IconButton(onClick = { shareYoutubePlaylist(context, c) }) {
+                                    Icon(Icons.Filled.Share, "Share playlist", tint = Dim)
+                                }
+                                IconButton(onClick = { onYtDeleteRequest(c) }) {
+                                    Icon(Icons.Filled.Delete, "Remove playlist", tint = Dim)
                                 }
                             }
                         }
@@ -2298,6 +2382,56 @@ private fun SpotifyImportCard(vm: PlayerVM) {
                 TextButton(
                     enabled = link.isNotBlank() && vm.importProgress == null,
                     onClick = { vm.importSpotifyPlaylist(link.trim()); show = false },
+                ) { Text("Import", color = Accent) }
+            },
+            dismissButton = { TextButton(onClick = { show = false }) { Text("Cancel", color = Dim) } },
+        )
+    }
+}
+
+@Composable
+private fun YouTubeImportCard(vm: PlayerVM) {
+    var show by remember { mutableStateOf(false) }
+    var link by remember { mutableStateOf("") }
+    Surface(shape = RoundedCornerShape(18.dp), color = Surface1, modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp)) {
+        Row(Modifier.padding(12.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+            Box(Modifier.size(46.dp).clip(RoundedCornerShape(14.dp)).background(Surface2), contentAlignment = Alignment.Center) {
+                Icon(Icons.Filled.PlaylistAdd, null, tint = Accent)
+            }
+            Column(Modifier.weight(1f)) {
+                Text("Import YouTube playlist", style = MaterialTheme.typography.titleSmall)
+                Text("Paste a YouTube or YouTube Music playlist link", color = Dim, style = MaterialTheme.typography.bodySmall)
+                vm.importProgress?.let { p ->
+                    Row(Modifier.padding(top = 6.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        CircularProgressIndicator(Modifier.size(14.dp), strokeWidth = 2.dp, color = Accent)
+                        Text(p, color = Accent, style = MaterialTheme.typography.bodySmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    }
+                }
+            }
+            TextButton(onClick = { if (vm.importProgress == null) show = true }) { Text("Import", color = Accent) }
+        }
+    }
+    if (show) {
+        AlertDialog(
+            onDismissRequest = { show = false },
+            title = { Text("Import YouTube playlist") },
+            text = {
+                Column {
+                    Text("Paste a YouTube or YouTube Music playlist link. Songs are saved on this device.", color = Dim, style = MaterialTheme.typography.bodySmall)
+                    Spacer(Modifier.height(8.dp))
+                    OutlinedTextField(
+                        value = link,
+                        onValueChange = { link = it },
+                        placeholder = { Text("https://music.youtube.com/playlist?list=…") },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                }
+            },
+            confirmButton = {
+                TextButton(
+                    enabled = link.isNotBlank() && vm.importProgress == null,
+                    onClick = { vm.importYoutubePlaylist(link.trim()); show = false },
                 ) { Text("Import", color = Accent) }
             },
             dismissButton = { TextButton(onClick = { show = false }) { Text("Cancel", color = Dim) } },

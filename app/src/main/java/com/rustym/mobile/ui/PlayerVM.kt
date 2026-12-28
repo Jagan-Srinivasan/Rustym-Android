@@ -1307,6 +1307,52 @@ class PlayerVM(app: Application) : AndroidViewModel(app) {
         loadLocalPlaylists()
     }
 
+    /** "Spotify", "YouTube" or empty for a playlist made on this device. */
+    fun localPlaylistSource(name: String): String = library.localPlaylistSource(name)
+
+    /** Original share link of an imported playlist, if it has one. */
+    fun localPlaylistUrl(name: String): String = library.localPlaylistUrl(name)
+
+    /** Removes a YouTube Music playlist from the account (or from the library if it is not owned). */
+    fun deleteYoutubePlaylist(c: PlaylistCard) {
+        loadYt({ Ytm.deletePlaylist(c.browseId); true }) {
+            playlists = playlists.orEmpty().filterNot { it.browseId == c.browseId }
+            if (openedPlaylist?.browseId == c.browseId) closePlaylist()
+            message = "Removed \"${c.title}\""
+        }
+    }
+
+    /** Reads a public YouTube playlist link and saves it as a local playlist. */
+    fun importYoutubePlaylist(link: String) {
+        if (importProgress != null) return
+        viewModelScope.launch {
+            try {
+                importProgress = "Resolving playlist…"
+                Ytm.playlistIdOf(link)
+                    ?: throw IllegalArgumentException("That doesn't look like a YouTube playlist link.")
+                val info = withContext(Dispatchers.IO) { Ytm.publicPlaylistForImport(link, 300) }
+                if (info.tracks.isEmpty()) throw IllegalStateException("That playlist has no playable songs.")
+                val existingNames = library.localPlaylists().map { it.first }.toSet()
+                var name = info.title.ifBlank { "YouTube playlist" }
+                if (name in existingNames) {
+                    var n = 2
+                    while ("$name ($n)" in existingNames) n++
+                    name = "$name ($n)"
+                }
+                importProgress = null
+                library.saveLocalPlaylist(name, info.tracks, source = "YouTube", url = info.url)
+                loadLocalPlaylists()
+                message = "Imported ${info.tracks.size} songs from '$name'"
+            } catch (e: IllegalArgumentException) {
+                importProgress = null
+                message = e.message
+            } catch (e: Exception) {
+                importProgress = null
+                message = "Import failed - ${e.message ?: "YouTube could not be reached"}"
+            }
+        }
+    }
+
     /** Adds one track to a locally saved playlist, creating it on the fly if needed. */
     fun addToLocalPlaylist(name: String, t: Track) {
         val existing = localPlaylists.firstOrNull { it.first == name }?.second ?: emptyList()
@@ -1388,7 +1434,11 @@ class PlayerVM(app: Application) : AndroidViewModel(app) {
                         while ("$name ($n)" in existingNames) n++
                         name = "$name ($n)"
                     }
-                    library.saveLocalPlaylist(name, tracks)
+                    library.saveLocalPlaylist(
+                        name, tracks,
+                        source = "Spotify",
+                        url = "https://open.spotify.com/playlist/$id",
+                    )
                     loadLocalPlaylists()
                     message = "Imported ${tracks.size} of ${sp.tracks.size} songs from '$name'"
                 }

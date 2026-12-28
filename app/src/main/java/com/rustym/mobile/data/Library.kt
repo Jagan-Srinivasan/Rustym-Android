@@ -35,34 +35,62 @@ class Library(context: Context) {
 
     fun clearRecent() = write("recent", emptyList())
 
-    // ---- locally imported playlists (e.g. imported from a Spotify share link)
+    // ---- locally imported playlists (from a Spotify or YouTube share link)
 
-    /** Imported playlists as (name, tracks) pairs, newest first. */
-    fun localPlaylists(): List<Pair<String, List<Track>>> = runCatching {
+    private data class LocalEntry(
+        val name: String,
+        val tracks: List<Track>,
+        val source: String,
+        val url: String,
+    )
+
+    private fun localEntries(): List<LocalEntry> = runCatching {
         val arr = JSONArray(prefs.getString("local_playlists", "[]"))
         (0 until arr.length()).map { i ->
             val o = arr.getJSONObject(i)
-            o.getString("name") to readTrackArray(o.getJSONArray("tracks"))
+            LocalEntry(
+                o.getString("name"),
+                readTrackArray(o.getJSONArray("tracks")),
+                o.optString("source"),
+                o.optString("url"),
+            )
         }
     }.getOrDefault(emptyList())
 
-    fun saveLocalPlaylist(name: String, tracks: List<Track>) {
-        val list = localPlaylists().toMutableList()
-        list.removeAll { it.first == name }
-        list.add(0, name to tracks)
+    /** Imported playlists as (name, tracks) pairs, newest first. */
+    fun localPlaylists(): List<Pair<String, List<Track>>> =
+        localEntries().map { it.name to it.tracks }
+
+    /** Where the playlist came from: "Spotify", "YouTube" or empty. */
+    fun localPlaylistSource(name: String): String =
+        localEntries().firstOrNull { it.name == name }?.source.orEmpty()
+
+    /** Original share link of the imported playlist, when there is one. */
+    fun localPlaylistUrl(name: String): String =
+        localEntries().firstOrNull { it.name == name }?.url.orEmpty()
+
+    /** Saves a playlist. A null [source] or [url] keeps the value already stored for that name. */
+    fun saveLocalPlaylist(name: String, tracks: List<Track>, source: String? = null, url: String? = null) {
+        val entries = localEntries()
+        val old = entries.firstOrNull { it.name == name }
+        val list = entries.filterNot { it.name == name }.toMutableList()
+        list.add(0, LocalEntry(name, tracks, source ?: old?.source.orEmpty(), url ?: old?.url.orEmpty()))
         writeLocalPlaylists(list)
     }
 
     fun deleteLocalPlaylist(name: String) {
-        writeLocalPlaylists(localPlaylists().filterNot { it.first == name })
+        writeLocalPlaylists(localEntries().filterNot { it.name == name })
     }
 
-    private fun writeLocalPlaylists(list: List<Pair<String, List<Track>>>) {
+    private fun writeLocalPlaylists(list: List<LocalEntry>) {
         val arr = JSONArray()
-        list.forEach { (name, tracks) ->
-            val o = JSONObject().put("name", name)
+        list.forEach { entry ->
+            val o = JSONObject()
+                .put("name", entry.name)
+                .put("source", entry.source)
+                .put("url", entry.url)
             val tarr = JSONArray()
-            tracks.forEach { t ->
+            entry.tracks.forEach { t ->
                 tarr.put(JSONObject()
                     .put("id", t.id).put("title", t.title).put("artist", t.artist)
                     .put("thumb", t.thumb).put("dur", t.durationSec).put("local", t.local))

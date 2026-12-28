@@ -405,20 +405,27 @@ object Ytm {
         return out.take(limit)
     }
 
-    /** Tracks of a public playlist through InnerTube browse, accepting a URL or a playlist id. */
-    fun publicPlaylistTracks(urlOrId: String, limit: Int = 30): List<Track> {
-        val raw = urlOrId.trim()
-        if (raw.isEmpty()) return emptyList()
-        val id = if (raw.startsWith("http")) {
-            Regex("[?&]list=([A-Za-z0-9_-]+)").find(raw)?.groupValues?.get(1) ?: return emptyList()
-        } else {
-            raw.removePrefix("VL")
+    /** The playlist id from a YouTube URL (youtube.com / music.youtube.com) or a bare id. */
+    fun playlistIdOf(input: String): String? {
+        val raw = input.trim()
+        if (raw.isEmpty()) return null
+        if (raw.startsWith("http")) {
+            return Regex("[?&]list=([A-Za-z0-9_-]+)").find(raw)?.groupValues?.get(1)
+                ?.takeIf { it.isNotEmpty() }
         }
-        if (id.isEmpty()) return emptyList()
+        return raw.removePrefix("VL").takeIf { it.matches(Regex("[A-Za-z0-9_-]{10,}")) }
+    }
+
+    /** Result of reading a public playlist for import. */
+    data class PlaylistImport(val title: String, val url: String, val tracks: List<Track>)
+
+    /** Title, link and tracks of a public YouTube playlist. */
+    fun publicPlaylistForImport(urlOrId: String, limit: Int = 300): PlaylistImport {
+        val id = playlistIdOf(urlOrId) ?: return PlaylistImport("", "", emptyList())
         val resp = call("browse", JSONObject().put("browseId", "VL$id"))
         var tracks = tracksIn(resp)
         var cur = resp
-        for (page in 0 until 4) {
+        for (page in 0 until 10) {
             if (tracks.size >= limit) break
             val tok = nextToken(cur) ?: break
             val more = continuation(tok)
@@ -427,7 +434,42 @@ object Ytm {
             tracks = tracks + t
             cur = more
         }
-        return tracks.distinctBy { it.id }.take(limit)
+        var title = ""
+        for (key in listOf("musicDetailHeaderRenderer", "musicResponsiveHeaderRenderer", "musicEditablePlaylistDetailHeaderRenderer", "musicTwoRowItemRenderer")) {
+            val h = findAll(resp, key).firstOrNull() as? JSONObject ?: continue
+            val t = runsText(h.optJSONObject("title"))
+            if (t.isNotBlank()) { title = t; break }
+        }
+        return PlaylistImport(
+            title = title.ifBlank { "YouTube playlist" },
+            url = "https://www.youtube.com/playlist?list=$id",
+            tracks = tracks.distinctBy { it.id }.take(limit),
+        )
+    }
+
+    /** Tracks of a public playlist through InnerTube browse, accepting a URL or a playlist id. */
+    fun publicPlaylistTracks(urlOrId: String, limit: Int = 30): List<Track> =
+        publicPlaylistForImport(urlOrId, limit).tracks
+
+    /** Deletes a playlist owned by the signed-in account, or removes a saved one from the library. */
+    @Throws(IOException::class)
+    fun deletePlaylist(playlistId: String) {
+        val id = playlistId.removePrefix("VL")
+        val res = runCatching {
+            call("playlist/delete", JSONObject().put("playlistId", id), authRequired = true)
+        }.getOrNull()
+        val status = res?.optString("status").orEmpty()
+        if (res != null && (status.isEmpty() || status == "STATUS_SUCCEEDED")) return
+        // A playlist saved from someone else cannot be deleted: remove it from the library instead.
+        val r = call(
+            "like/removelike",
+            JSONObject().put("target", JSONObject().put("playlistId", id)),
+            authRequired = true,
+        )
+        val s = r.optString("status").orEmpty()
+        if (s.isNotEmpty() && s != "STATUS_SUCCEEDED") {
+            throw IOException("YouTube Music refused to remove the playlist ($s)")
+        }
     }
 
     /** Live search suggestions from YouTube Music (music/get_search_suggestions). */

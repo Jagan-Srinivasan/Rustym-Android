@@ -3256,31 +3256,6 @@ fun UpdateAvailableDialog(release: Updater.Release, onOpen: () -> Unit, onDismis
     )
 }
 
-/** Message box that shows auto-update progress (check, download, install) and the result. */
-@Composable
-fun AutoUpdateProgressDialog(onClose: () -> Unit) {
-    val busy = AutoUpdater.busy
-    val message = AutoUpdater.status ?: if (busy) "Checking for updates…" else "Update finished."
-    AlertDialog(
-        onDismissRequest = { if (!busy) onClose() },
-        properties = DialogProperties(dismissOnBackPress = !busy, dismissOnClickOutside = !busy),
-        title = { Text(if (busy) "Updating Rustym" else "Rustym update") },
-        text = {
-            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                if (busy) CircularProgressIndicator(Modifier.size(20.dp), strokeWidth = 2.dp, color = Accent)
-                Text(message, color = Dim)
-            }
-        },
-        confirmButton = {
-            if (busy) {
-                TextButton(onClick = onClose) { Text("Hide", color = Dim) }
-            } else {
-                TextButton(onClick = onClose) { Text("OK", color = Accent) }
-            }
-        },
-    )
-}
-
 private val WhatsNewFallback = """
     • Swipe the Now Playing card left or right to change songs
     • Swipe up or down on the album art to change the volume
@@ -3327,18 +3302,7 @@ private fun UpdateCard() {
     var updateStatus by remember { mutableStateOf<String?>(null) }
     var updateUrl by remember { mutableStateOf<String?>(null) }
     var showInfo by remember { mutableStateOf(false) }
-    var canInstall by remember { mutableStateOf(context.packageManager.canRequestPackageInstalls()) }
     val scope = rememberCoroutineScope()
-    val lifecycleOwner = LocalLifecycleOwner.current
-    DisposableEffect(lifecycleOwner) {
-        val observer = LifecycleEventObserver { _, event ->
-            if (event == Lifecycle.Event.ON_RESUME) {
-                canInstall = context.packageManager.canRequestPackageInstalls()
-            }
-        }
-        lifecycleOwner.lifecycle.addObserver(observer)
-        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
-    }
     SettingsCard {
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
             Column(Modifier.weight(1f)) {
@@ -3373,36 +3337,17 @@ private fun UpdateCard() {
             }
         }
         Divider(color = Surface2, thickness = 1.dp)
-        // Hands-free updates: flip this on and Rustym checks, downloads and installs
-        // every future update in the background.
+        // Automatic update check: Rustym checks GitHub and shows the release page.
+        // It does not download or install APKs itself.
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
             Column(Modifier.weight(1f)) {
-                Text("Auto-update & install", style = MaterialTheme.typography.titleSmall)
-                Text("Download and install updates automatically in the background", color = Dim, style = MaterialTheme.typography.bodySmall)
+                Text("Auto-check for updates", style = MaterialTheme.typography.titleSmall)
+                Text("Check GitHub at startup and show the release page", color = Dim, style = MaterialTheme.typography.bodySmall)
             }
             Switch(
                 checked = AutoUpdater.enabled,
-                onCheckedChange = { on ->
-                    AutoUpdater.setEnabled(context, on)
-                    if (on && !AutoUpdater.busy) scope.launch { AutoUpdater.run(context) }
-                },
+                onCheckedChange = { on -> AutoUpdater.setEnabled(context, on) },
             )
-        }
-        AutoUpdater.status?.let { st ->
-            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                if (AutoUpdater.busy) CircularProgressIndicator(Modifier.size(14.dp), strokeWidth = 2.dp, color = Accent)
-                Text(st, color = Dim, style = MaterialTheme.typography.bodySmall)
-            }
-        }
-        if (AutoUpdater.enabled && !canInstall) {
-            TextButton(onClick = {
-                runCatching {
-                    context.startActivity(Intent(
-                        android.provider.Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES,
-                        Uri.parse("package:${context.packageName}"),
-                    ))
-                }
-            }) { Text("Allow app installs", color = Accent) }
         }
         updateStatus?.let { st ->
             Text(st, color = if (st.startsWith("New")) Accent else Dim, style = MaterialTheme.typography.bodySmall)

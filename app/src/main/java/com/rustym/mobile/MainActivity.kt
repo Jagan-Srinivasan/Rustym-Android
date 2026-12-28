@@ -74,7 +74,6 @@ import com.rustym.mobile.ui.SignInNoticeDialog
 import com.rustym.mobile.ui.SettingsScreen
 import com.rustym.mobile.ui.Surface2
 import com.rustym.mobile.ui.Dim
-import com.rustym.mobile.ui.AutoUpdateProgressDialog
 import com.rustym.mobile.ui.UpdateAvailableDialog
 import com.rustym.mobile.ui.WhatsNewDialog
 import com.rustym.mobile.AutoUpdater
@@ -88,19 +87,12 @@ class MainActivity : ComponentActivity() {
         enableEdgeToEdge()
         setContent { RustymTheme { RustymRoot() } }
         if (savedInstanceState == null) handleIntent(intent)
-        handleUpdateIntent(intent)
     }
 
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         setIntent(intent)
         handleIntent(intent)
-        handleUpdateIntent(intent)
-    }
-
-    override fun onResume() {
-        super.onResume()
-        AutoUpdater.onAppForeground(applicationContext)
     }
 
     override fun onDestroy() {
@@ -112,14 +104,6 @@ class MainActivity : ComponentActivity() {
             }
         }
         super.onDestroy()
-    }
-
-    /** Opens the update progress box when the status-bar notification is tapped. */
-    private fun handleUpdateIntent(i: Intent?) {
-        if (i?.getBooleanExtra(AutoUpdater.EXTRA_SHOW_DIALOG, false) == true) {
-            AutoUpdater.openDialog()
-            i.removeExtra(AutoUpdater.EXTRA_SHOW_DIALOG)
-        }
     }
 
     /** "Open with Rustym" on an audio file from a file manager, browser or chat app. */
@@ -177,13 +161,9 @@ private fun RustymRoot(vm: PlayerVM = viewModel()) {
         }
         releases.firstOrNull()?.let { latest ->
             if (Updater.isNewer(latest.tag, verName)) {
-                if (AutoUpdater.enabled) {
-                    // Auto-update mode: show the progress message box, not the release prompt.
-                    updateRelease = null
-                    if (!AutoUpdater.busy) AutoUpdater.run(context)
-                } else {
-                    updateRelease = latest
-                }
+                // Updates open the GitHub release page in the browser. Rustym does not
+                // download or install APKs itself.
+                updateRelease = latest
             }
         }
     }
@@ -191,7 +171,7 @@ private fun RustymRoot(vm: PlayerVM = viewModel()) {
     val lifecycleOwner = LocalLifecycleOwner.current
     DisposableEffect(lifecycleOwner) {
         val observer = LifecycleEventObserver { _, event ->
-            if (event == Lifecycle.Event.ON_RESUME && AutoUpdater.claimDailyCheck(context)) {
+            if (event == Lifecycle.Event.ON_RESUME && AutoUpdater.enabled && AutoUpdater.claimDailyCheck(context)) {
                 updateCheckTick++
             }
         }
@@ -205,12 +185,7 @@ private fun RustymRoot(vm: PlayerVM = viewModel()) {
         }.getOrNull() ?: return@LaunchedEffect
         val latest = Updater.releases(1).firstOrNull() ?: return@LaunchedEffect
         if (!Updater.isNewer(latest.tag, verName)) return@LaunchedEffect
-        if (AutoUpdater.enabled) {
-            updateRelease = null
-            if (!AutoUpdater.busy) AutoUpdater.run(context)
-        } else if (updateRelease == null) {
-            updateRelease = latest
-        }
+        if (updateRelease == null) updateRelease = latest
     }
 
     // Android 13+: notification permission is needed to show the playback controls.
@@ -261,9 +236,6 @@ private fun RustymRoot(vm: PlayerVM = viewModel()) {
         if (showPlayer) NowPlayingScreen(vm) { showPlayer = false }
         whatsNew?.let { (ver, release) ->
             WhatsNewDialog(release, ver) { whatsNew = null }
-        }
-        if (AutoUpdater.showDialog) {
-            AutoUpdateProgressDialog { AutoUpdater.hideDialog() }
         }
         updateRelease?.let { release ->
             UpdateAvailableDialog(

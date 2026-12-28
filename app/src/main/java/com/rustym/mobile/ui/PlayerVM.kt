@@ -264,7 +264,6 @@ class PlayerVM(app: Application) : AndroidViewModel(app) {
             }
         }
         loadStatsFromPrefs()
-        loadLocalPlaylists()
         connectController()
     }
 
@@ -1241,7 +1240,8 @@ class PlayerVM(app: Application) : AndroidViewModel(app) {
 
     // ---- Spotify playlist import (local, no sign-in needed) ----
 
-    var localPlaylists by mutableStateOf<List<Pair<String, List<Track>>>>(emptyList())
+    // Loaded from storage at construction, so imported playlists show on Home from the first frame.
+    var localPlaylists by mutableStateOf(library.localPlaylists())
         private set
     var localOpenedName by mutableStateOf<String?>(null)
         private set

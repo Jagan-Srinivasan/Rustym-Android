@@ -412,8 +412,9 @@ private fun GreetingTitle(name: String?, tint: Color) {
     val density = LocalDensity.current
     val measurer = rememberTextMeasurer()
     val titleHeight = if (base.lineHeight.isSpecified) base.lineHeight else base.fontSize * 1.25f
+    val titleHeightDp = with(density) { titleHeight.toDp() }
     val userName = name?.trim()?.takeIf { it.isNotEmpty() && it != "Signed in" }
-    BoxWithConstraints(Modifier.fillMaxWidth().height(titleHeight)) {
+    BoxWithConstraints(Modifier.fillMaxWidth().height(titleHeightDp)) {
         val maxWidthPx = constraints.maxWidth
         val maxHeightPx = with(density) { titleHeight.toPx() }
         val layout = remember(userName, maxWidthPx, maxHeightPx, base, density) {

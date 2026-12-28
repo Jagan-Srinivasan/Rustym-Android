@@ -1,6 +1,12 @@
 # Rustym v1.1.9 🎵
 
-**The Home greeting now fits long account names cleanly.**
+**Fixes the v1.1.8 launch crash, and the Home greeting now fits long account names cleanly.**
+
+---
+
+## 🛠️ Launch crash fix (v1.1.8)
+
+- **App opens again:** Rustym v1.1.8 crashed at startup on some phones. The cause was reading the imported-playlist list before it existed. It now loads at the right time. If you skipped v1.1.8, install this version directly.
 
 ---
 

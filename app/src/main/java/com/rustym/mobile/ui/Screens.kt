@@ -163,6 +163,7 @@ import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.semantics.CustomAccessibilityAction
 import androidx.compose.ui.semantics.customActions
 import androidx.compose.ui.semantics.semantics
@@ -195,6 +196,7 @@ import com.rustym.mobile.Updater
 import com.rustym.mobile.data.Track
 import com.rustym.mobile.playback.AudioCache
 import com.rustym.mobile.playback.AudioFx
+import com.rustym.mobile.playback.EightDStyle
 import com.rustym.mobile.data.SearchAll
 import com.rustym.mobile.data.SearchCard
 import com.rustym.mobile.data.Yt
@@ -466,7 +468,8 @@ private fun LikedSongsOverlay(vm: PlayerVM, onClose: () -> Unit) {
     val liked = vm.favorites
     // System Back closes the overlay instead of leaving the app.
     BackHandler(onBack = onClose)
-    Box(Modifier.fillMaxSize().background(Bg)) {
+    // Block touches on empty areas so they do not reach the Home screen behind.
+    Box(Modifier.fillMaxSize().background(Bg).pointerInput(Unit) { detectTapGestures { } }) {
         Column(Modifier.fillMaxSize()) {
             Row(Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
                 IconButton(onClick = onClose) { Icon(Icons.Filled.KeyboardArrowDown, "Close", Modifier.size(30.dp)) }
@@ -1263,7 +1266,7 @@ private fun SearchShelf(
         contentPadding = PaddingValues(horizontal = 8.dp),
         horizontalArrangement = Arrangement.spacedBy(4.dp),
     ) {
-        items(cards, key = { "${it.kind}-${it.id}" }) { card ->
+        items(cards.distinctBy { it.kind to it.id }, key = { "${it.kind}-${it.id}" }) { card ->
             SearchCardTile(
                 card,
                 { onClick(card) },
@@ -1404,6 +1407,11 @@ fun SearchScreen(vm: PlayerVM, searchVm: SearchViewModel = viewModel()) {
     val scope = rememberCoroutineScope()
     val focusRequester = remember { FocusRequester() }
     val keyboard = LocalSoftwareKeyboardController.current
+    val focusManager = LocalFocusManager.current
+    fun clearSearchFocus() {
+        focusManager.clearFocus()
+        keyboard?.hide()
+    }
     var placeholderIndex by remember { mutableIntStateOf(0) }
     val selectedIds = remember { mutableStateMapOf<String, Boolean>() }
     var browseExpanded by remember { mutableStateOf(false) }
@@ -1483,7 +1491,7 @@ fun SearchScreen(vm: PlayerVM, searchVm: SearchViewModel = viewModel()) {
         if (q.isEmpty()) return
         query = q
         submittedQuery = q
-        keyboard?.hide()
+        clearSearchFocus()
         selectedIds.clear()
         saveRecent(q)
         searchVm.search(q)
@@ -1504,9 +1512,11 @@ fun SearchScreen(vm: PlayerVM, searchVm: SearchViewModel = viewModel()) {
 
     fun onCardClick(card: SearchCard) {
         when (card.kind) {
-            "Song", "Video" -> vm.playOne(card.asTrack)
-            "Album", "Playlist", "Podcast" -> vm.openPlaylist(card.asPlaylist)
-            "Artist", "Mood" -> doSearch(card.title)
+            "Song", "Video" -> { clearSearchFocus(); vm.playOne(card.asTrack) }
+            "Album", "Playlist", "Podcast" -> { clearSearchFocus(); vm.openPlaylist(card.asPlaylist) }
+            // Search the artist and show the All tab, so the result is not the same Artists grid again.
+            "Artist" -> { selectTab(SearchType.ALL); doSearch(card.title) }
+            "Mood" -> doSearch(card.title)
         }
     }
 
@@ -1523,6 +1533,19 @@ fun SearchScreen(vm: PlayerVM, searchVm: SearchViewModel = viewModel()) {
         if (submittedQuery.isNotBlank() && searchVm.activeQuery != submittedQuery && uiState is SearchViewModel.SearchScreenUIState.Empty) {
             doSearch(submittedQuery)
         }
+    }
+
+    // Close an opened album/playlist when the user leaves Search.
+    DisposableEffect(Unit) { onDispose { vm.closePlaylist() } }
+
+    // Clear focus when the app goes to the background, so the keyboard does not reopen on return.
+    val lifecycleOwner = LocalLifecycleOwner.current
+    DisposableEffect(lifecycleOwner) {
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_STOP) clearSearchFocus()
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
     }
 
     // Real YouTube Music mood/genre categories for the browse grid.
@@ -1548,6 +1571,7 @@ fun SearchScreen(vm: PlayerVM, searchVm: SearchViewModel = viewModel()) {
     val isLoading = uiState is SearchViewModel.SearchScreenUIState.Loading
     val errorMsg = (uiState as? SearchViewModel.SearchScreenUIState.Error)?.message
 
+    Box(Modifier.fillMaxSize()) {
     BoxWithConstraints(Modifier.fillMaxSize()) {
         val wide = maxWidth >= 600.dp
         val browseCols = when {
@@ -1576,7 +1600,7 @@ fun SearchScreen(vm: PlayerVM, searchVm: SearchViewModel = viewModel()) {
             when {
                 panelOpen -> Box(Modifier.weight(1f).fillMaxWidth()) {
                     LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(bottom = 16.dp)) {
-                        items(state.suggestYTItems, key = { "${it.kind}-${it.id}" }) { card ->
+                        items(state.suggestYTItems.distinctBy { it.kind to it.id }, key = { "${it.kind}-${it.id}" }) { card ->
                             val playable = card.kind == "Song" || card.kind == "Video"
                             SuggestItemRow(
                                 card,
@@ -1653,7 +1677,7 @@ fun SearchScreen(vm: PlayerVM, searchVm: SearchViewModel = viewModel()) {
                                         SearchSelectionBar(
                                             selectedTracks.size,
                                             onClear = { selectedIds.clear() },
-                                            onPlay = { vm.play(selectedTracks, 0); selectedIds.clear() },
+                                            onPlay = { clearSearchFocus(); vm.play(selectedTracks, 0); selectedIds.clear() },
                                             onQueue = { selectedTracks.forEach { vm.addToQueue(it) }; selectedIds.clear() },
                                         )
                                     }
@@ -1666,13 +1690,13 @@ fun SearchScreen(vm: PlayerVM, searchVm: SearchViewModel = viewModel()) {
                                             onClick = { onCardClick(it) },
                                             onPlay = { c ->
                                                 when (c.kind) {
-                                                    "Song" -> vm.playOne(c.asTrack)
-                                                    "Album" -> vm.openPlaylist(c.asPlaylist)
-                                                    "Artist" -> if (state.topSongs.isNotEmpty()) vm.play(state.topSongs, 0) else onCardClick(c)
+                                                    "Song" -> { clearSearchFocus(); vm.playOne(c.asTrack) }
+                                                    "Album" -> { clearSearchFocus(); vm.openPlaylist(c.asPlaylist) }
+                                                    "Artist" -> if (state.topSongs.isNotEmpty()) { clearSearchFocus(); vm.play(state.topSongs, 0) } else onCardClick(c)
                                                     else -> onCardClick(c)
                                                 }
                                             },
-                                            onPlaySong = { vm.playOne(it) },
+                                            onPlaySong = { clearSearchFocus(); vm.playOne(it) },
                                             onPlayNextSong = { vm.playNext(it) },
                                             onQueueSong = { vm.addToQueue(it) },
                                             onFavSong = { vm.toggleFavorite(it) },
@@ -1693,7 +1717,7 @@ fun SearchScreen(vm: PlayerVM, searchVm: SearchViewModel = viewModel()) {
                                                 t,
                                                 vm.current?.id == t.id,
                                                 vm.isFavorite(t.id),
-                                                onClick = { if (selectionActive) toggleSelected(t) else vm.play(state.searchSongsResult, i) },
+                                                onClick = { if (selectionActive) toggleSelected(t) else { clearSearchFocus(); vm.play(state.searchSongsResult, i) } },
                                                 onFav = { vm.toggleFavorite(t) },
                                                 onQueue = { vm.addToQueue(t) },
                                                 onPlayNext = { vm.playNext(t) },
@@ -1709,7 +1733,7 @@ fun SearchScreen(vm: PlayerVM, searchVm: SearchViewModel = viewModel()) {
                                         SearchShelf("Artists", state.searchArtistsResult, ::onCardClick) { selectTab(SearchType.ARTISTS) }
                                     }
                                     if (state.searchVideosResult.isNotEmpty()) item {
-                                        SearchVideoShelf("Videos", state.searchVideosResult, { vm.playOne(it) }) { selectTab(SearchType.VIDEOS) }
+                                        SearchVideoShelf("Videos", state.searchVideosResult, { clearSearchFocus(); vm.playOne(it) }) { selectTab(SearchType.VIDEOS) }
                                     }
                                     if (state.searchPlaylistsResult.isNotEmpty()) item {
                                         SearchShelf("Playlists", state.searchPlaylistsResult, ::onCardClick) { selectTab(SearchType.PLAYLISTS) }
@@ -1728,7 +1752,7 @@ fun SearchScreen(vm: PlayerVM, searchVm: SearchViewModel = viewModel()) {
                                         SearchSelectionBar(
                                             selectedTracks.size,
                                             onClear = { selectedIds.clear() },
-                                            onPlay = { vm.play(selectedTracks, 0); selectedIds.clear() },
+                                            onPlay = { clearSearchFocus(); vm.play(selectedTracks, 0); selectedIds.clear() },
                                             onQueue = { selectedTracks.forEach { vm.addToQueue(it) }; selectedIds.clear() },
                                         )
                                     }
@@ -1738,7 +1762,7 @@ fun SearchScreen(vm: PlayerVM, searchVm: SearchViewModel = viewModel()) {
                                             t,
                                             vm.current?.id == t.id,
                                             vm.isFavorite(t.id),
-                                            onClick = { if (selectionActive) toggleSelected(t) else vm.play(state.searchSongsResult, i) },
+                                            onClick = { if (selectionActive) toggleSelected(t) else { clearSearchFocus(); vm.play(state.searchSongsResult, i) } },
                                             onFav = { vm.toggleFavorite(t) },
                                             onQueue = { vm.addToQueue(t) },
                                             onPlayNext = { vm.playNext(t) },
@@ -1760,7 +1784,7 @@ fun SearchScreen(vm: PlayerVM, searchVm: SearchViewModel = viewModel()) {
                                         SearchSelectionBar(
                                             selectedTracks.size,
                                             onClear = { selectedIds.clear() },
-                                            onPlay = { vm.play(selectedTracks, 0); selectedIds.clear() },
+                                            onPlay = { clearSearchFocus(); vm.play(selectedTracks, 0); selectedIds.clear() },
                                             onQueue = { selectedTracks.forEach { vm.addToQueue(it) }; selectedIds.clear() },
                                         )
                                     }
@@ -1770,7 +1794,7 @@ fun SearchScreen(vm: PlayerVM, searchVm: SearchViewModel = viewModel()) {
                                             t,
                                             vm.current?.id == t.id,
                                             vm.isFavorite(t.id),
-                                            onClick = { if (selectionActive) toggleSelected(t) else vm.play(state.searchVideosResult, i) },
+                                            onClick = { if (selectionActive) toggleSelected(t) else { clearSearchFocus(); vm.play(state.searchVideosResult, i) } },
                                             onFav = { vm.toggleFavorite(t) },
                                             onQueue = { vm.addToQueue(t) },
                                             onPlayNext = { vm.playNext(t) },
@@ -1797,7 +1821,7 @@ fun SearchScreen(vm: PlayerVM, searchVm: SearchViewModel = viewModel()) {
                                     verticalArrangement = Arrangement.spacedBy(6.dp),
                                     horizontalArrangement = Arrangement.spacedBy(6.dp),
                                 ) {
-                                    gridItems(cards, key = { "${it.kind}-${it.id}" }) { card ->
+                                    gridItems(cards.distinctBy { it.kind to it.id }, key = { "${it.kind}-${it.id}" }) { card ->
                                         SearchCardTile(card, { onCardClick(card) }, circular = card.kind == "Artist")
                                     }
                                 }
@@ -1887,6 +1911,32 @@ fun SearchScreen(vm: PlayerVM, searchVm: SearchViewModel = viewModel()) {
                         }
                     }
                 }
+            }
+        }
+    }
+    if (vm.openedPlaylist != null) SearchPlaylistOverlay(vm) { vm.closePlaylist() }
+    }
+}
+
+/** Full-screen album / playlist page opened from a Search result, with its tracks. */
+@Composable
+private fun SearchPlaylistOverlay(vm: PlayerVM, onClose: () -> Unit) {
+    val p = vm.openedPlaylist ?: return
+    BackHandler(onBack = onClose)
+    // Block touches on empty areas so they do not reach the Search screen behind.
+    Box(Modifier.fillMaxSize().background(Bg).pointerInput(Unit) { detectTapGestures { } }) {
+        Column(Modifier.fillMaxSize()) {
+            Row(Modifier.fillMaxWidth().padding(start = 4.dp, end = 8.dp, top = 8.dp, bottom = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+                IconButton(onClick = onClose) { Icon(Icons.Filled.ArrowBack, "Back", Modifier.size(28.dp)) }
+                Column(Modifier.weight(1f)) {
+                    Text(p.title, style = MaterialTheme.typography.titleLarge, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    if (p.sub.isNotBlank()) {
+                        Text(p.sub, color = Dim, style = MaterialTheme.typography.bodySmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    }
+                }
+            }
+            YtState(vm, vm.openedTracks, retry = { vm.openPlaylist(p) }) { list ->
+                TrackList(vm, list, "This playlist is empty.", sourceId = p.browseId, sourceName = p.title)
             }
         }
     }
@@ -2426,7 +2476,8 @@ fun NowPlayingScreen(vm: PlayerVM, onClose: () -> Unit) {
         }
     }
 
-    Box(Modifier.fillMaxSize().background(Bg)) {
+    // Block touches on empty areas so they do not reach the screen behind Now Playing.
+    Box(Modifier.fillMaxSize().background(Bg).pointerInput(Unit) { detectTapGestures { } }) {
         if (t != null && t.thumb.isNotBlank()) {
             coil.compose.AsyncImage(model = t.thumb.thumbnailFor(360), contentDescription = null,
                 modifier = Modifier.fillMaxSize().blur(80.dp).background(Bg.copy(alpha = 0.55f)),
@@ -2834,7 +2885,7 @@ fun SoundControls() {
         Row(Modifier.fillMaxWidth().padding(top = 14.dp), verticalAlignment = Alignment.CenterVertically) {
             Column(Modifier.weight(1f)) {
                 Text("Bass boost", style = MaterialTheme.typography.titleSmall)
-                Text("Deep low-end punch", color = Dim, style = MaterialTheme.typography.bodySmall)
+                Text("Deep low-end punch, up to +12 dB with a smooth limiter", color = Dim, style = MaterialTheme.typography.bodySmall)
             }
             Text("${AudioFx.bassPercent}%", color = Accent, style = MaterialTheme.typography.labelLarge)
         }
@@ -2847,7 +2898,7 @@ fun SoundControls() {
         Row(Modifier.fillMaxWidth().padding(top = 4.dp), verticalAlignment = Alignment.CenterVertically) {
             Column(Modifier.weight(1f)) {
                 Text("Surround sound", style = MaterialTheme.typography.titleSmall)
-                Text("Widen the stereo field", color = Dim, style = MaterialTheme.typography.bodySmall)
+                Text("Wider stereo with spacious side delay", color = Dim, style = MaterialTheme.typography.bodySmall)
             }
             Text("${AudioFx.surroundPercent}%", color = Accent, style = MaterialTheme.typography.labelLarge)
         }
@@ -2863,6 +2914,33 @@ fun SoundControls() {
                 Text("The sound rotates around your head", color = Dim, style = MaterialTheme.typography.bodySmall)
             }
             Switch(checked = AudioFx.eightD, onCheckedChange = { AudioFx.set8D(it) })
+        }
+        if (AudioFx.eightD) {
+            Text(
+                "8D style",
+                color = Dim,
+                style = MaterialTheme.typography.bodySmall,
+                modifier = Modifier.padding(top = 6.dp, bottom = 4.dp),
+            )
+            Row(
+                Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                EightDStyle.entries.forEach { style ->
+                    FilterChip(
+                        selected = AudioFx.eightDStyle == style,
+                        onClick = { AudioFx.set8DStyle(style) },
+                        label = { Text(style.label, style = MaterialTheme.typography.labelMedium) },
+                        colors = FilterChipDefaults.filterChipColors(
+                            containerColor = Surface2,
+                            labelColor = MaterialTheme.colorScheme.onBackground,
+                            selectedContainerColor = Accent,
+                            selectedLabelColor = OnAccent,
+                        ),
+                        border = null,
+                    )
+                }
+            }
         }
     }
 }

@@ -565,10 +565,10 @@ object Ytm {
         return Account(name, thumbOf(h))
     }
 
-    private fun fetchTracks(browseId: String, limit: Int): List<Track> {
-        val resp = call("browse", JSONObject().put("browseId", browseId), authRequired = true)
+    private fun fetchTracks(browseId: String, limit: Int, authRequired: Boolean = true): List<Track> {
+        val resp = call("browse", JSONObject().put("browseId", browseId), authRequired = authRequired)
         var tracks = tracksIn(resp)
-        if (tracks.isEmpty()) checkSignedIn(resp)
+        if (tracks.isEmpty() && Auth.loggedIn) checkSignedIn(resp)
         var cur = resp
         for (page in 0 until 12) {
             if (tracks.size >= limit) break
@@ -591,7 +591,8 @@ object Ytm {
         val id =
             if (browseId.startsWith("VL") || browseId.startsWith("MPRE") || browseId.startsWith("MPSP")) browseId
             else "VL$browseId"
-        return fetchTracks(id, 2000)
+        // Public albums and playlists can be opened without signing in.
+        return fetchTracks(id, 2000, authRequired = false)
     }
 
     @Throws(IOException::class)

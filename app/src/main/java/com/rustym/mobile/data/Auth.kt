@@ -25,15 +25,28 @@ object Auth {
     fun init(ctx: Context) {
         app = ctx.applicationContext
         kotlin.concurrent.thread(name = "auth-load") {
-            map = parse(prefs()?.getString("cookies", "").orEmpty())
-            ready = true
-            readyListeners.forEach { runCatching { it() } }
+            val loaded = parse(prefs()?.getString("cookies", "").orEmpty())
+            // Mark ready and take the listeners in one lock, so no callback can be missed.
+            val listeners = synchronized(this@Auth) {
+                map = loaded
+                ready = true
+                readyListeners.toList().also { readyListeners.clear() }
+            }
+            listeners.forEach { runCatching { it() } }
         }
     }
 
     /** Runs [block] once the session is loaded; immediately if it already is. */
     fun onReady(block: () -> Unit) {
-        if (ready) block() else readyListeners.add(block)
+        val runNow = synchronized(this) {
+            if (ready) {
+                true
+            } else {
+                readyListeners.add(block)
+                false
+            }
+        }
+        if (runNow) block()
     }
 
     /** Encrypted storage, or null when the device Keystore is broken. */

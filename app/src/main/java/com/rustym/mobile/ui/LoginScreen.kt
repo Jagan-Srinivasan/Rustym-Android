@@ -7,6 +7,7 @@ import android.webkit.WebChromeClient
 import android.webkit.WebView
 import android.webkit.WebViewClient
 import androidx.compose.foundation.background
+import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
@@ -33,6 +34,7 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
 import com.rustym.mobile.data.Auth
@@ -118,7 +120,8 @@ fun LoginScreen(vm: PlayerVM, onClose: () -> Unit) {
         }
     }
 
-    Column(Modifier.fillMaxSize().background(Bg).statusBarsPadding()) {
+    // Block touches on empty areas so they do not reach the app screen behind.
+    Column(Modifier.fillMaxSize().background(Bg).statusBarsPadding().pointerInput(Unit) { detectTapGestures { } }) {
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
             IconButton(onClick = onClose) { Icon(Icons.Filled.Close, "Close") }
             Text("Sign in to Google", Modifier.weight(1f), style = MaterialTheme.typography.titleMedium)

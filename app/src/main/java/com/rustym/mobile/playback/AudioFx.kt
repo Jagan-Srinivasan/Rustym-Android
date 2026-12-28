@@ -9,6 +9,15 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 
+/** Different ways the 8D effect moves the sound around the head. */
+enum class EightDStyle(val label: String) {
+    ORBIT("Orbit"),
+    FAST("Fast spin"),
+    SLOW("Slow drift"),
+    FIGURE8("Figure 8"),
+    WIDE("Wide room"),
+}
+
 /**
  * Session-scoped sound effects, the way premium players do it:
  * 5-band equalizer, bass boost, surround (virtualizer) and 8D rotation.
@@ -39,11 +48,26 @@ object AudioFx {
         private set
     var eightD by mutableStateOf(false)
         private set
+    var eightDStyle by mutableStateOf(EightDStyle.ORBIT)
+        private set
 
-    /** Read on every audio buffer by [EightDAudioProcessor]; must stay plain, no Compose. */
+    /** Read on every audio buffer by the audio processors; must stay plain, no Compose. */
     @Volatile
     @JvmField
     var eightDActive: Boolean = false
+
+    @Volatile
+    @JvmField
+    var eightDActiveStyle: EightDStyle = EightDStyle.ORBIT
+
+    /** 0..1 live values for [BassSurroundProcessor]. */
+    @Volatile
+    @JvmField
+    var bassLive: Float = 0f
+
+    @Volatile
+    @JvmField
+    var surroundLive: Float = 0f
 
     fun init(context: Context) {
         if (prefs != null) return
@@ -53,6 +77,12 @@ object AudioFx {
         eightDActive = eightD
         bassPercent = prefs?.getInt("bass", 0) ?: 0
         surroundPercent = prefs?.getInt("surround", 0) ?: 0
+        eightDStyle = prefs?.getString("eight_d_style", null)
+            ?.let { saved -> EightDStyle.entries.firstOrNull { it.name == saved } }
+            ?: EightDStyle.ORBIT
+        eightDActiveStyle = eightDStyle
+        bassLive = bassPercent / 100f
+        surroundLive = surroundPercent / 100f
     }
 
     /** Bind the effects to the player's audio session; called on session creation / change. */
@@ -108,6 +138,7 @@ object AudioFx {
 
     fun setBass(percent: Int) {
         bassPercent = percent.coerceIn(0, 100)
+        bassLive = bassPercent / 100f
         runCatching {
             bass?.let { fx ->
                 if (fx.strengthSupported) fx.setStrength((bassPercent * 10).coerceIn(0, 1000).toShort())
@@ -118,6 +149,7 @@ object AudioFx {
 
     fun setSurround(percent: Int) {
         surroundPercent = percent.coerceIn(0, 100)
+        surroundLive = surroundPercent / 100f
         runCatching {
             virtualizer?.let { fx ->
                 if (fx.strengthSupported) fx.setStrength((surroundPercent * 10).coerceIn(0, 1000).toShort())
@@ -139,6 +171,12 @@ object AudioFx {
         eightD = on
         eightDActive = on
         prefs?.edit()?.putBoolean("eight_d", on)?.apply()
+    }
+
+    fun set8DStyle(style: EightDStyle) {
+        eightDStyle = style
+        eightDActiveStyle = style
+        prefs?.edit()?.putString("eight_d_style", style.name)?.apply()
     }
 
     private fun releaseFx() {

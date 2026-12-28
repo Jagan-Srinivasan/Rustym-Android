@@ -280,7 +280,7 @@ class PlaybackService : MediaSessionService() {
                 return DefaultAudioSink.Builder(context)
                     .setEnableFloatOutput(enableFloatOutput)
                     .setEnableAudioTrackPlaybackParams(enableAudioTrackPlaybackParams)
-                    .setAudioProcessors(arrayOf(EightDAudioProcessor()))
+                    .setAudioProcessors(arrayOf(BassSurroundProcessor(), EightDAudioProcessor()))
                     .build()
             }
         }
@@ -399,11 +399,16 @@ class PlaybackService : MediaSessionService() {
                 session: MediaSession,
                 controller: MediaSession.ControllerInfo,
             ): MediaSession.ConnectionResult {
-                val commands = MediaSession.ConnectionResult.DEFAULT_SESSION_COMMANDS
-                    .buildUpon().add(likeCommand)
-                    .add(SessionCommand(ACTION_ROUTE_TO_DEVICE, Bundle.EMPTY))
-                    .add(SessionCommand(ACTION_CYCLE_REPEAT, Bundle.EMPTY))
-                    .add(SessionCommand(ACTION_SLEEP_TIMER, Bundle.EMPTY)).build()
+                val commandBuilder = MediaSession.ConnectionResult.DEFAULT_SESSION_COMMANDS.buildUpon()
+                // Rustym's own commands (like, sleep timer, output route) are only offered to
+                // this app and to trusted system controllers (lock screen, notification, Bluetooth).
+                if (controller.packageName == packageName || controller.isTrusted) {
+                    commandBuilder.add(likeCommand)
+                        .add(SessionCommand(ACTION_ROUTE_TO_DEVICE, Bundle.EMPTY))
+                        .add(SessionCommand(ACTION_CYCLE_REPEAT, Bundle.EMPTY))
+                        .add(SessionCommand(ACTION_SLEEP_TIMER, Bundle.EMPTY))
+                }
+                val commands = commandBuilder.build()
                 val playerCommands = MediaSession.ConnectionResult.DEFAULT_PLAYER_COMMANDS
                     .buildUpon()
                     .add(Player.COMMAND_PLAY_PAUSE)
@@ -437,6 +442,10 @@ class PlaybackService : MediaSessionService() {
                 customCommand: SessionCommand,
                 args: Bundle,
             ): ListenableFuture<SessionResult> {
+                // Only this app and trusted system controllers may send Rustym's custom commands.
+                if (controller.packageName != packageName && !controller.isTrusted) {
+                    return Futures.immediateFuture(SessionResult(SessionResult.RESULT_ERROR_NOT_SUPPORTED))
+                }
                 if (customCommand.customAction == ACTION_TOGGLE_LIKE) {
                     session.player.currentMediaItem?.let { item ->
                         val track = item.toTrack()
@@ -702,16 +711,15 @@ class PlaybackService : MediaSessionService() {
                     val track = p?.currentMediaItem?.toTrack() ?: return@runCatching
                     if (track.isLocal) {
                         library.toggleFavorite(track)
-                    } else {
+                    } else if (Auth.loggedIn) {
+                        // Online likes need a signed-in YouTube Music account, same as in the app.
                         val likedNow = library.favorites().any { it.id == track.id }
                         library.toggleFavorite(track)
-                        if (Auth.loggedIn) {
-                            serviceScope.launch {
-                                runCatching {
-                                    com.rustym.mobile.data.Ytm.setLike(track.id, !likedNow)
-                                    val remote = com.rustym.mobile.data.Ytm.liked()
-                                    library.replaceFavorites(remote + library.favorites().filter { it.isLocal })
-                                }
+                        serviceScope.launch {
+                            runCatching {
+                                com.rustym.mobile.data.Ytm.setLike(track.id, !likedNow)
+                                val remote = com.rustym.mobile.data.Ytm.liked()
+                                library.replaceFavorites(remote + library.favorites().filter { it.isLocal })
                             }
                         }
                     }

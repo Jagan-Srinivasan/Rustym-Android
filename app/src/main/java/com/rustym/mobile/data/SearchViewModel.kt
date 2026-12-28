@@ -3,6 +3,7 @@ package com.rustym.mobile.data
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.async
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -146,7 +147,7 @@ class SearchViewModel(
             }
     }
 
-    /** Limusic suggestQuery: raw text, no delay. */
+    /** Live suggestions, with a short delay so fast typing does not send a request per keystroke. */
     fun suggest(query: String) {
         suggestJob?.cancel()
         if (query.isEmpty()) {
@@ -157,6 +158,7 @@ class SearchViewModel(
         }
         suggestJob =
             viewModelScope.launch {
+                delay(250)
                 searchRepository.searchSuggestions(query).first().onSuccess { result ->
                     _searchScreenState.update {
                         it.copy(suggestQueries = result.queries, suggestYTItems = result.items)

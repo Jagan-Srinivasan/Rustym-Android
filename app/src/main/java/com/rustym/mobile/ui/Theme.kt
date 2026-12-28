@@ -135,10 +135,10 @@ object ThemeStore {
     const val VIOLET_HEART_FONT_NAME = "Violet Heart"
     const val VIOLET_HEART_FONT_CREATOR = "Chariesa"
 
-    var palette by mutableStateOf(MidnightPalette)
+    var palette by mutableStateOf(AmoledPalette)
         private set
     /** The raw user choice, before contrast correction (settings highlight uses this). */
-    var selectedAccent by mutableStateOf(MidnightPalette.accent)
+    var selectedAccent by mutableStateOf(AmoledPalette.accent)
         private set
     var glassEffects by mutableStateOf(true)
         private set
@@ -150,7 +150,7 @@ object ThemeStore {
     /** Optional app font theme copied from the user's installed "Violet Heart" theme. */
     var violetHeartFont by mutableStateOf(true)
         private set
-    private var basePalette: Palette = MidnightPalette
+    private var basePalette: Palette = AmoledPalette
 
     val accentChoices = listOf(
         Color(0xFFFF3D5E), Color(0xFF7C4DFF), Color(0xFF00BFA5),
@@ -162,7 +162,7 @@ object ThemeStore {
         val p = context.applicationContext.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
         prefs = p
         val saved = p.getString(KEY, null)
-        basePalette = AllPalettes.firstOrNull { it.name == saved } ?: MidnightPalette
+        basePalette = AllPalettes.firstOrNull { it.name == saved } ?: AmoledPalette
         val accent = Color(p.getInt(ACCENT_KEY, basePalette.accent.toArgb()))
         selectedAccent = accent
         glassEffects = p.getBoolean(GLASS_KEY, true)
@@ -236,7 +236,7 @@ object ThemeStore {
     }
 }
 
-val LocalPalette = staticCompositionLocalOf { MidnightPalette }
+val LocalPalette = staticCompositionLocalOf { AmoledPalette }
 
 // These keep their old names so every existing screen picks up the active theme automatically.
 val Accent: Color

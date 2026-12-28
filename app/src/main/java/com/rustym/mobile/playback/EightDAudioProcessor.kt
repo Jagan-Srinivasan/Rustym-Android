@@ -44,13 +44,12 @@ class EightDAudioProcessor : BaseAudioProcessor() {
 
     override fun onFlush() {
         // Clear buffered audio state to avoid artifacts after seeks/track changes,
-        // but keep phase/wet so the effect continues smoothly.
+        // but keep phase/wet so the effect fades back smoothly instead of clicking.
         lpLeft = 0f
         lpRight = 0f
         delayLeft.fill(0f)
         delayRight.fill(0f)
         delayIndex = 0
-        wet = if (AudioFx.eightDActive) 1f else 0f
     }
 
     override fun onReset() {
@@ -102,8 +101,20 @@ class EightDAudioProcessor : BaseAudioProcessor() {
         ensureDelayBuffers(sampleRate)
         val out = replaceOutputBuffer(remaining)
 
-        val maxDelay = (sampleRate * 0.00065f).coerceAtLeast(1f) // seconds -> samples
-        val periodSeconds = 8.0 // one full circle around the head
+        val style = AudioFx.eightDActiveStyle
+        val maxDelay = (sampleRate * (if (style == EightDStyle.WIDE) 0.00085f else 0.00065f)).coerceAtLeast(1f)
+        val periodSeconds = when (style) {
+            EightDStyle.ORBIT -> 6.5   // one smooth circle around the head
+            EightDStyle.FAST -> 3.2    // quick spin
+            EightDStyle.SLOW -> 12.0   // slow drift
+            EightDStyle.FIGURE8 -> 7.0 // left-right twice per loop
+            EightDStyle.WIDE -> 7.0    // wider, deeper room feel
+        }
+        val figureEight = style == EightDStyle.FIGURE8
+        val depth = if (style == EightDStyle.SLOW) 0.85f else 1f
+        val centerBlend = if (style == EightDStyle.WIDE) 0.06f else 0.12f
+        val ildAmount = if (style == EightDStyle.WIDE) 0.28f else 0.18f
+        val shadowBoost = if (style == EightDStyle.WIDE) 1.25f else 1f
         val step = 1.0 / (sampleRate * periodSeconds)
         val wetStep = 1f / (sampleRate * 0.35f) // ~350ms fade to avoid clicks
 
@@ -112,7 +123,7 @@ class EightDAudioProcessor : BaseAudioProcessor() {
                 while (inputBuffer.remaining() >= 4) {
                     val inL = inputBuffer.short.toInt() / 32768f
                     val inR = inputBuffer.short.toInt() / 32768f
-                    processFrame(inL, inR, maxDelay, step, wetStep) { l, r ->
+                    processFrame(inL, inR, maxDelay, step, wetStep, figureEight, depth, centerBlend, ildAmount, shadowBoost) { l, r ->
                         out.putShort(floatToPcm16(l))
                         out.putShort(floatToPcm16(r))
                     }
@@ -124,7 +135,7 @@ class EightDAudioProcessor : BaseAudioProcessor() {
                 while (inputBuffer.remaining() >= 8) {
                     val inL = inputBuffer.float
                     val inR = inputBuffer.float
-                    processFrame(inL, inR, maxDelay, step, wetStep) { l, r ->
+                    processFrame(inL, inR, maxDelay, step, wetStep, figureEight, depth, centerBlend, ildAmount, shadowBoost) { l, r ->
                         out.putFloat(l.coerceIn(-1f, 1f))
                         out.putFloat(r.coerceIn(-1f, 1f))
                     }
@@ -143,6 +154,11 @@ class EightDAudioProcessor : BaseAudioProcessor() {
         maxDelay: Float,
         step: Double,
         wetStep: Float,
+        figureEight: Boolean,
+        depth: Float,
+        centerBlend: Float,
+        ildAmount: Float,
+        shadowBoost: Float,
         emit: (Float, Float) -> Unit,
     ) {
         val targetWet = if (AudioFx.eightDActive) 1f else 0f
@@ -154,7 +170,7 @@ class EightDAudioProcessor : BaseAudioProcessor() {
 
         val angle = (2.0 * Math.PI * phase).toFloat()
         // Pan position: -1 = left, 0 = center, 1 = right.
-        val pan = sin(angle)
+        val pan = (if (figureEight) sin(angle * 2f) else sin(angle)) * depth
         val absPan = abs(pan)
 
         // Constant-power gains keep perceived loudness steadier than linear panning.
@@ -163,7 +179,7 @@ class EightDAudioProcessor : BaseAudioProcessor() {
         val leftGain = sqrt(1f - panNorm)
 
         // Head shadow: the far ear loses a bit of highs. More shadow as sound moves away.
-        val shadow = 0.18f + 0.55f * absPan
+        val shadow = (0.18f + 0.55f * absPan) * shadowBoost
         val leftCut = if (pan > 0f) shadow else 0.08f
         val rightCut = if (pan < 0f) shadow else 0.08f
         lpLeft += leftCut * (inL - lpLeft)
@@ -183,12 +199,11 @@ class EightDAudioProcessor : BaseAudioProcessor() {
         if (delayIndex >= delayLeft.size) delayIndex = 0
 
         // Subtle level difference + spatialized signal.
-        val ild = 0.18f * absPan
+        val ild = ildAmount * absPan
         val wetL = delayedL * leftGain * (1f - if (pan > 0f) ild else 0f)
         val wetR = delayedR * rightGain * (1f - if (pan < 0f) ild else 0f)
 
         // Keep a little center body so it doesn't vanish in one ear.
-        val centerBlend = 0.12f
         val mixedL = wetL * (1f - centerBlend) + (inL * 0.92f + inR * 0.08f) * centerBlend
         val mixedR = wetR * (1f - centerBlend) + (inR * 0.92f + inL * 0.08f) * centerBlend
 

@@ -203,6 +203,7 @@ class PlayerVM(app: Application) : AndroidViewModel(app) {
     var homeRefreshing by mutableStateOf(false); private set
     private var homeLoadStarted = false
     private var homeJob: Job? = null
+    private var trendingJob: Job? = null
 
     private val listener = object : Player.Listener {
         override fun onEvents(player: Player, events: Player.Events) {
@@ -263,6 +264,7 @@ class PlayerVM(app: Application) : AndroidViewModel(app) {
             }
         }
         loadStatsFromPrefs()
+        loadLocalPlaylists()
         connectController()
     }
 
@@ -287,7 +289,18 @@ class PlayerVM(app: Application) : AndroidViewModel(app) {
             })
             .buildAsync()
         future.addListener({
-            val c = runCatching { future.get() }.getOrNull() ?: return@addListener
+            val c = runCatching { future.get() }.getOrNull()
+            if (c == null) {
+                // Connection failed (service not ready yet): tell the user and try again.
+                if (!cleared && controller == null) {
+                    message = "Playback service not ready - reconnecting"
+                    viewModelScope.launch {
+                        delay(1000)
+                        if (!cleared && controller == null) connectController()
+                    }
+                }
+                return@addListener
+            }
             if (cleared) { c.release(); return@addListener }
             controller = c
             c.addListener(listener)
@@ -952,6 +965,8 @@ class PlayerVM(app: Application) : AndroidViewModel(app) {
 
     fun previous() {
         val c = controller ?: return
+        // A running crossfade would seek to the next song mid-fade; cancel it first.
+        if (fadeBaseVolume != null) restoreFadeVolume(c)
         if (c.currentPosition > 3000 || !c.hasPreviousMediaItem()) c.seekTo(0) else c.seekToPreviousMediaItem()
     }
 
@@ -1053,6 +1068,18 @@ class PlayerVM(app: Application) : AndroidViewModel(app) {
         val seeds = (recent + topPlayed.map { it.first }).distinctBy { it.id }.take(4)
         val refreshTrending = homeTrending.isNullOrEmpty() || force
         val previousPicks = homePicks
+        if (refreshTrending) {
+            // Trending loads on its own, in parallel with the picks, so the card is not loaded last.
+            trendingJob?.cancel()
+            trendingJob = viewModelScope.launch {
+                val trend = withContext(Dispatchers.IO) {
+                    runCatching {
+                        Yt.search(pickTrendingQuery()).distinctBy { it.id }.shuffled().take(20)
+                    }.getOrNull()
+                }
+                if (!trend.isNullOrEmpty()) homeTrending = trend
+            }
+        }
         homeJob = viewModelScope.launch {
             homeRefreshing = force
             homeFailed = false
@@ -1142,22 +1169,16 @@ class PlayerVM(app: Application) : AndroidViewModel(app) {
                     }.getOrNull()
                     listOfNotNull(fresh, artistShelf) + because + mixes
                 }.getOrDefault(emptyList())
-                val trend = if (refreshTrending) {
-                    runCatching {
-                        Yt.search(pickTrendingQuery()).distinctBy { it.id }.shuffled().take(20)
-                    }.getOrNull()
-                } else null
-                Pair(discovered, trend)
+                discovered
             }
             ensureActive()
             val quickIds = homePicks.orEmpty().map { it.id }.toSet()
             homeShelves = Recommendations.dedupeShelves(
-                homeShelves.orEmpty() + extra.first,
+                homeShelves.orEmpty() + extra,
                 excludeIds = quickIds,
                 maxShelves = 8,
                 perShelf = 12,
             )
-            if (extra.second != null) homeTrending = extra.second
         }
     }
 
@@ -1348,6 +1369,9 @@ class PlayerVM(app: Application) : AndroidViewModel(app) {
         statsPrefs.unregisterOnSharedPreferenceChangeListener(statsListener)
         controller?.removeListener(listener)
         sleepJob?.cancel()
+        // If a crossfade was cut short, put the volume back so background playback is not quiet.
+        fadeBaseVolume?.let { base -> controller?.volume = base }
+        fadeBaseVolume = null
         controller?.release()
         controller = null
     }

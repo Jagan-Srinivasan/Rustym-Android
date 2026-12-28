@@ -23,10 +23,13 @@ x86, x86_64) — no native code, no bloat.
 ### Sound effects (Settings → Sound, or the tune icon on Now Playing)
 - **5-band equalizer** — real-time vertical band sliders (±dB), persisted per app; built on
   Android's native audio session.
-- **Bass boost** — 0–100% strength slider.
-- **Surround sound** — stereo widening via the platform virtualizer, 0–100%.
-- **8D audio** — a custom PCM processor rotates the stereo image around your head (~6.5s per
-  rotation). Off = byte-for-byte passthrough, zero overhead.
+- **Bass boost** — 0–100% slider. A low-shelf filter (up to about +12 dB) with a smooth limiter,
+  plus the platform bass boost where supported.
+- **Surround sound** — 0–100% slider. Mid/side stereo widening with a short delayed side signal,
+  plus the platform virtualizer where supported.
+- **8D audio** — a custom PCM processor moves the stereo image around your head (~6.5s per
+  rotation). Five styles: Orbit, Fast spin, Slow drift, Figure 8 and Wide room. Off =
+  byte-for-byte passthrough, zero overhead.
 
 ### Lyrics
 - **Multi-source synced lyrics** — resolved per track from Unison, Better Lyrics (KuGou LRC),
@@ -37,7 +40,7 @@ x86, x86_64) — no native code, no bloat.
 - **Built-in editor** — long-press the lyric area (or the pencil) to edit LRC/plain text manually.
 - Cached per track; nothing is fetched for songs with no lyrics — the UI simply stays clean.
 
-### Home & search
+### Home, search & stability
 - **Tinted home page** — the greeting header, chips and cards adopt the colour of the **last
   played song's artwork** (Palette extraction), applied app-wide and even on cold start.
 - **Mood chips** — All · Relax · Sleep · Energize · Romance re-fetch "Quick picks" instantly.
@@ -62,7 +65,7 @@ x86, x86_64) — no native code, no bloat.
   Auto-updates on every track and play-state change.
 
 ### Look & feel
-- **Material 3** redesign with your choice of theme (Midnight, AMOLED, Light), 8 accent colours,
+- **Material 3** redesign with your choice of theme (AMOLED by default, Midnight, Light), 8 accent colours,
   optional glass effects, and **Material You dynamic colours** from your wallpaper (Android 12+).
 - Floating glass mini-player, rounded navigation bar, rounded row artwork, accent-dotted section
   titles.
